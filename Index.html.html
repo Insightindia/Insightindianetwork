@@ -2948,17 +2948,18 @@ CREATE POLICY "Allow public all iin_submissions" ON iin_submissions FOR ALL USIN
     function renderSingleQuestionInput(fld, prefix) {
       const reqMark = fld.mandatory ? '<span class="text-iosRed ml-0.5">*</span>' : '';
       const inputId = `${prefix}${fld.id}`;
-      const isPhoneOrNumber = fld.type === 'number' || /phone|mobile|contact|number/i.test(fld.label);
+      const isPhoneField = /phone|mobile|contact|whatsapp|cell/i.test(fld.label);
+      const isPhoneOrNumber = fld.type === 'number' || isPhoneField;
       const liveDupCheckAttr = (prefix === 'entry_' && isPhoneOrNumber)
-        ? `oninput="checkLiveDuplicateContactNumber('${fld.id}', this.value)"`
+        ? `oninput="validateFieldNumberAndDuplicate('${fld.id}', this.value, ${isPhoneField})"`
         : '';
 
       if (fld.type === 'text') {
         return `
           <div>
             <label class="block text-xs font-bold text-gray-700 mb-1.5">${escapeHtml(fld.label)}${reqMark}</label>
-            <input type="text" id="${inputId}" ${liveDupCheckAttr} placeholder="Enter ${escapeHtml(fld.label)}" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-medium outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
-            ${prefix === 'entry_' && isPhoneOrNumber ? `<p id="dup-warn-${fld.id}" class="hidden text-xs font-bold text-iosRed mt-1.5 flex items-center gap-1"><i class="fa-solid fa-triangle-exclamation"></i><span>Duplicate number! This contact number is already taken in this activity.</span></p>` : ''}
+            <input type="text" id="${inputId}" ${isPhoneField ? 'maxlength="10" inputmode="numeric"' : ''} ${liveDupCheckAttr} placeholder="Enter ${escapeHtml(fld.label)}" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-medium outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
+            ${prefix === 'entry_' && isPhoneOrNumber ? `<p id="dup-warn-${fld.id}" class="hidden text-xs font-bold text-iosRed mt-1.5 flex items-center gap-1"><i class="fa-solid fa-triangle-exclamation"></i><span id="dup-warn-text-${fld.id}">Wrong entry! Please enter exactly 10 digits.</span></p>` : ''}
           </div>
         `;
       }
@@ -2966,8 +2967,8 @@ CREATE POLICY "Allow public all iin_submissions" ON iin_submissions FOR ALL USIN
         return `
           <div>
             <label class="block text-xs font-bold text-gray-700 mb-1.5">${escapeHtml(fld.label)}${reqMark}</label>
-            <input type="number" id="${inputId}" ${liveDupCheckAttr} placeholder="Enter number" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-medium outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
-            ${prefix === 'entry_' ? `<p id="dup-warn-${fld.id}" class="hidden text-xs font-bold text-iosRed mt-1.5 flex items-center gap-1"><i class="fa-solid fa-triangle-exclamation"></i><span>Duplicate number! This contact number is already taken in this activity.</span></p>` : ''}
+            <input type="tel" id="${inputId}" maxlength="10" inputmode="numeric" ${liveDupCheckAttr} placeholder="Enter 10-digit number" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-medium outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
+            ${prefix === 'entry_' ? `<p id="dup-warn-${fld.id}" class="hidden text-xs font-bold text-iosRed mt-1.5 flex items-center gap-1"><i class="fa-solid fa-triangle-exclamation"></i><span id="dup-warn-text-${fld.id}">Wrong entry! Please enter exactly 10 digits.</span></p>` : ''}
           </div>
         `;
       }
@@ -3088,12 +3089,33 @@ CREATE POLICY "Allow public all iin_submissions" ON iin_submissions FOR ALL USIN
       });
     }
 
-    function checkLiveDuplicateContactNumber(fieldId, rawVal) {
+    function isValidTenDigitNumber(rawVal) {
+      const digitsOnly = String(rawVal || '').trim().replace(/\s+/g, '');
+      return /^\d{10}$/.test(digitsOnly);
+    }
+
+    function validateFieldNumberAndDuplicate(fieldId, rawVal, forcePhoneRule = true) {
       const warnEl = document.getElementById(`dup-warn-${fieldId}`);
+      const warnTextEl = document.getElementById(`dup-warn-text-${fieldId}`);
       const inputEl = document.getElementById(`entry_${fieldId}`);
       if (!warnEl || !inputEl) return;
 
-      if (isDuplicateNumberInSameActivity(fieldId, rawVal)) {
+      const val = String(rawVal || '').trim();
+      if (!val) {
+        warnEl.classList.add('hidden');
+        inputEl.classList.remove('ring-2', 'ring-iosRed', 'bg-red-50/40');
+        return;
+      }
+
+      if (forcePhoneRule && !isValidTenDigitNumber(val)) {
+        if (warnTextEl) warnTextEl.textContent = `Wrong entry! Only 10 digits allowed (entered ${val.replace(/\D/g, '').length} digits).`;
+        warnEl.classList.remove('hidden');
+        inputEl.classList.add('ring-2', 'ring-iosRed', 'bg-red-50/40');
+        return;
+      }
+
+      if (isDuplicateNumberInSameActivity(fieldId, val)) {
+        if (warnTextEl) warnTextEl.textContent = 'Duplicate number! This contact number is already taken in this activity.';
         warnEl.classList.remove('hidden');
         inputEl.classList.add('ring-2', 'ring-iosRed', 'bg-red-50/40');
       } else {
@@ -3134,25 +3156,25 @@ CREATE POLICY "Allow public all iin_submissions" ON iin_submissions FOR ALL USIN
               photos.push({
                 label: fld.label,
                 dataUrl: val.dataUrl,
-                gpsText: `${val.gps.lat.toFixed(5)}, ${val.gps.lng.toFixed(5)}`
-              });
-              answers[fld.id] = 'Photo Captured';
-            }
-          } else {
-            answers[fld.id] = val;
-          }
-        }
-
-        // Check for duplicate contact/number entries within the same activity
+        // Check for 10-digit mobile rule & duplicate contact/number entries within the same activity
         const contactOrNumberFields = appState.activeForm.fields.filter(
-          f => f.type === 'number' || /phone|mobile|contact|number/i.test(f.label)
+          f => f.type === 'number' || /phone|mobile|contact|number|whatsapp|cell/i.test(f.label)
         );
         if (contactOrNumberFields.length > 0) {
           for (const numFld of contactOrNumberFields) {
             const enteredNum = String(answers[numFld.id] || '').trim();
             if (!enteredNum) continue;
+
+            const isPhoneField = numFld.type === 'number' || /phone|mobile|contact|whatsapp|cell/i.test(numFld.label);
+            if (isPhoneField && !isValidTenDigitNumber(enteredNum)) {
+              validateFieldNumberAndDuplicate(numFld.id, enteredNum, true);
+              showToast(`Wrong entry! "${numFld.label}" must be exactly 10 digits.`, 'error');
+              submitBtn.disabled = false;
+              return;
+            }
+
             if (isDuplicateNumberInSameActivity(numFld.id, enteredNum)) {
-              checkLiveDuplicateContactNumber(numFld.id, enteredNum);
+              validateFieldNumberAndDuplicate(numFld.id, enteredNum, isPhoneField);
               showToast(`Duplicate number (${enteredNum})! This number was already entered in this activity.`, 'error');
               submitBtn.disabled = false;
               return;
