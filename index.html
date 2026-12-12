@@ -991,8 +991,8 @@
   <script>
     // ==================== SUPABASE CLOUD CONFIG ====================
     // Paste your Supabase Project URL & Anon Public Key below for automatic cloud sync across all field devices
-    const DEFAULT_SUPABASE_URL = 'https://pwqwajcduigbnndnebla.supabase.co';
-    const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_-aDtmgrXNUyh8VAD2EsZcA_KqkHxT3q';
+    const DEFAULT_SUPABASE_URL = 'https://pwqwajcduigbnndnebla.supabase.co/rest/v1/';
+    const DEFAULT_SUPABASE_ANON_KEY = 'sb_secret_Hl-dGZ0gaPk4-hWyLDH3OA_bRhEYrto';
 
     let supabaseClient = null;
     let supabaseConnected = false;
@@ -1087,7 +1087,7 @@
     }
 
     async function initSupabase() {
-      const url = (DEFAULT_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+      let url = (DEFAULT_SUPABASE_URL || '').trim();
       const key = (DEFAULT_SUPABASE_ANON_KEY || '').trim();
 
       if (!url || !key) {
@@ -1095,6 +1095,14 @@
         supabaseErrorReason = 'URL or Key missing in code';
         updateNetworkStatusUI();
         return false;
+      }
+
+      // Auto-strip any extra path like /rest/v1 so only https://<project-ref>.supabase.co is used
+      try {
+        const parsedUrl = new URL(url);
+        url = parsedUrl.origin;
+      } catch {
+        url = url.replace(/\/+$/, '');
       }
 
       // Verify that the URL project ref matches the JWT anon key project ref (prevents "unregistered API key")
