@@ -53,8 +53,8 @@
   <!-- PptxGenJS for PowerPoint Export with 4 GPS Photos per Slide -->
   <script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 
-  <!-- Supabase JS Client (Cloud Database Sync) -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Supabase JS Client (Latest v2 supporting both anon JWT & sb_publishable keys) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
 
   <style>
     body {
@@ -1075,6 +1075,17 @@
     }
 
     // ==================== SUPABASE SYNC ENGINE ====================
+    function decodeJwtProjectRef(token) {
+      try {
+        const parts = token.split('.');
+        if (parts.length !== 3) return null;
+        const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
+        return payload.ref || null;
+      } catch {
+        return null;
+      }
+    }
+
     async function initSupabase() {
       const url = (DEFAULT_SUPABASE_URL || '').trim().replace(/\/+$/, '');
       const key = (DEFAULT_SUPABASE_ANON_KEY || '').trim();
@@ -1082,6 +1093,17 @@
       if (!url || !key) {
         supabaseConnected = false;
         supabaseErrorReason = 'URL or Key missing in code';
+        updateNetworkStatusUI();
+        return false;
+      }
+
+      // Verify that the URL project ref matches the JWT anon key project ref (prevents "unregistered API key")
+      const urlMatch = url.match(/^https:\/\/([a-z0-9-]+)\.supabase\.co$/i);
+      const jwtRef = decodeJwtProjectRef(key);
+      if (urlMatch && jwtRef && urlMatch[1] !== jwtRef) {
+        supabaseConnected = false;
+        supabaseErrorReason = `Key belongs to project "${jwtRef}", but URL is "${urlMatch[1]}"`;
+        showToast(`Supabase Key Mismatch: ${supabaseErrorReason}`, 'error');
         updateNetworkStatusUI();
         return false;
       }
@@ -1095,7 +1117,13 @@
 
       try {
         supabaseClient = window.supabase.createClient(url, key, {
-          auth: { persistSession: false, autoRefreshToken: false }
+          auth: { persistSession: false, autoRefreshToken: false },
+          global: {
+            headers: {
+              apikey: key,
+              Authorization: `Bearer ${key}`
+            }
+          }
         });
 
         const { error } = await supabaseClient.from('iin_forms').select('id').limit(1);
@@ -1103,7 +1131,11 @@
           console.error('Supabase connection error:', error);
           supabaseConnected = false;
           supabaseErrorReason = error.message || 'Table/Key error';
-          showToast(`Supabase Error: ${supabaseErrorReason}`, 'error');
+          if (/unregistered/i.test(supabaseErrorReason)) {
+            showToast('Unregistered API Key: Copy the "anon public" (eyJ...) or "Publishable" key from Project Settings → API Keys.', 'error');
+          } else {
+            showToast(`Supabase Error: ${supabaseErrorReason}`, 'error');
+          }
         } else {
           supabaseConnected = true;
           supabaseErrorReason = '';
