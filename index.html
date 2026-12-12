@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>insight india NETWORK — Field Force CRM & Offline Data Portal</title>
 
-  <!-- Google Fonts: Inter & Plus Jakarta Sans --> 
+  <!-- Google Fonts: Inter & Plus Jakarta Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
@@ -996,6 +996,7 @@
 
     let supabaseClient = null;
     let supabaseConnected = false;
+    let supabaseErrorReason = '';
 
     // ==================== GLOBAL STATE & OFFLINE STORAGE ====================
     const STORE_KEYS = {
@@ -1003,28 +1004,21 @@
       TEAMS: 'iin_teams_v1',
       SUBMISSIONS: 'iin_submissions_v1',
       ACTIVE_SHIFT: 'iin_active_shift_v1',
-      ADMIN_AUTH: 'iin_admin_auth_v1',
       THEME: 'iin_theme_v1'
     };
 
-    let appState = {
+    const appState = {
       forms: [],
       teams: [],
       submissions: [],
       builderFields: [],
       activeShift: null,
-      tempAttendancePhoto: null,
-      tempAttendanceGPS: null,
-      liveEntryGPS: null,
-      editingSubmissionId: null,
+      adminLoggedIn: false,
+      editingRecordId: null,
       pendingDelete: null,
+      liveGPS: null,
       chartInstance: null
     };
-
-    localforage.config({
-      name: 'InsightIndiaNetworkDB',
-      storeName: 'field_force_store'
-    });
 
     // ==================== INITIALIZATION ====================
     window.addEventListener('DOMContentLoaded', async () => {
@@ -1033,24 +1027,38 @@
       await seedDemoDataIfEmpty();
       await initSupabase();
 
-      window.addEventListener('online', () => {
-        updateNetworkStatusUI();
-        syncPendingToSupabase();
-      });
-      window.addEventListener('offline', () => {
-        updateNetworkStatusUI();
-      });
-
-      updateNetworkStatusUI();
       renderBuilderFields();
-      populateActivityFilters();
+      populateActivityDropdowns();
       renderAdminDataSection();
       renderAdminFormsAndTeams();
+
+      if (appState.activeShift) {
+        resumeActiveShiftUI();
+      }
+
+      window.addEventListener('online', async () => {
+        updateNetworkStatusUI();
+        if (!supabaseConnected) {
+          await initSupabase();
+        } else {
+          await syncPendingToSupabase();
+          await pullFromSupabase();
+        }
+        renderAdminDataSection();
+        renderAdminFormsAndTeams();
+      });
+
+      window.addEventListener('offline', () => {
+        updateNetworkStatusUI();
+        showToast('Offline mode active. Entries will save locally.', 'warning');
+      });
+
+      startLiveGPSTracker();
     });
 
     function initTheme() {
-      const savedTheme = localStorage.getItem(STORE_KEYS.THEME);
-      if (savedTheme === 'dark') {
+      const saved = localStorage.getItem(STORE_KEYS.THEME);
+      if (saved === 'dark') {
         document.body.classList.add('dark-theme');
         const icon = document.getElementById('theme-toggle-icon');
         if (icon) icon.className = 'fa-solid fa-sun text-amber-400';
@@ -1066,38 +1074,210 @@
       }
     }
 
+    // ==================== SUPABASE SYNC ENGINE ====================
     async function initSupabase() {
-      const url = (DEFAULT_SUPABASE_URL || '').trim();
+      const url = (DEFAULT_SUPABASE_URL || '').trim().replace(/\/+$/, '');
       const key = (DEFAULT_SUPABASE_ANON_KEY || '').trim();
 
-      if (!url || !key || !window.supabase) {
+      if (!url || !key) {
         supabaseConnected = false;
+        supabaseErrorReason = 'URL or Key missing in code';
+        updateNetworkStatusUI();
+        return false;
+      }
+
+      if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+        supabaseConnected = false;
+        supabaseErrorReason = 'Supabase SDK failed to load';
         updateNetworkStatusUI();
         return false;
       }
 
       try {
-        supabaseClient = window.supabase.createClient(url, key);
+        supabaseClient = window.supabase.createClient(url, key, {
+          auth: { persistSession: false, autoRefreshToken: false }
+        });
+
         const { error } = await supabaseClient.from('iin_forms').select('id').limit(1);
         if (error) {
-          console.warn('Supabase verification warning:', error.message);
+          console.error('Supabase connection error:', error);
           supabaseConnected = false;
+          supabaseErrorReason = error.message || 'Table/Key error';
+          showToast(`Supabase Error: ${supabaseErrorReason}`, 'error');
         } else {
           supabaseConnected = true;
-          await pullFromSupabase();
+          supabaseErrorReason = '';
           await syncPendingToSupabase();
+          await pullFromSupabase();
         }
       } catch (err) {
-        console.warn('Supabase init error:', err);
+        console.error('Supabase init exception:', err);
         supabaseConnected = false;
+        supabaseErrorReason = err?.message || 'Network/CORS error';
+        showToast(`Supabase Connection Failed: ${supabaseErrorReason}`, 'error');
       }
 
       updateNetworkStatusUI();
       return supabaseConnected;
     }
 
+    async function syncPendingToSupabase() {
+      if (!supabaseConnected || !supabaseClient || !navigator.onLine) return;
+
+      try {
+        if (appState.forms.length > 0) {
+          const formRows = appState.forms.map(f => ({
+            id: f.id,
+            activity_name: f.activityName,
+            description: f.description || '',
+            fields: f.fields || [],
+            created_at: f.createdAt || new Date().toISOString()
+          }));
+          await supabaseClient.from('iin_forms').upsert(formRows, { onConflict: 'id' });
+        }
+
+        if (appState.teams.length > 0) {
+          const teamRows = appState.teams.map(t => ({
+            id: t.id,
+            username: t.username,
+            password: t.password,
+            form_id: t.formId
+          }));
+          await supabaseClient.from('iin_teams').upsert(teamRows, { onConflict: 'id' });
+        }
+
+        const pendingSubs = appState.submissions.filter(s => s.syncStatus !== 'synced');
+        for (const sub of pendingSubs) {
+          const payload = {
+            id: sub.id,
+            form_id: sub.formId,
+            activity_name: sub.activityName,
+            team_username: sub.teamUsername,
+            promoter_name: sub.promoterName,
+            answers: sub.answers || {},
+            photos: sub.photos || {},
+            gps: sub.gps || null,
+            submitted_at: sub.submittedAt || new Date().toISOString()
+          };
+          const { error } = await supabaseClient.from('iin_submissions').upsert(payload, { onConflict: 'id' });
+          if (!error) {
+            sub.syncStatus = 'synced';
+          }
+        }
+        await saveAllToLocalDB();
+      } catch (err) {
+        console.error('Sync push error:', err);
+      }
+      updateNetworkStatusUI();
+    }
+
+    async function pullFromSupabase() {
+      if (!supabaseConnected || !supabaseClient || !navigator.onLine) return;
+      try {
+        const [formsRes, teamsRes, subsRes] = await Promise.all([
+          supabaseClient.from('iin_forms').select('*').order('created_at', { ascending: false }),
+          supabaseClient.from('iin_teams').select('*'),
+          supabaseClient.from('iin_submissions').select('*').order('submitted_at', { ascending: false })
+        ]);
+
+        if (!formsRes.error && Array.isArray(formsRes.data) && formsRes.data.length > 0) {
+          appState.forms = formsRes.data.map(r => ({
+            id: r.id,
+            activityName: r.activity_name,
+            description: r.description || '',
+            fields: r.fields || [],
+            createdAt: r.created_at
+          }));
+        }
+
+        if (!teamsRes.error && Array.isArray(teamsRes.data) && teamsRes.data.length > 0) {
+          appState.teams = teamsRes.data.map(r => ({
+            id: r.id,
+            username: r.username,
+            password: r.password,
+            formId: r.form_id
+          }));
+        }
+
+        if (!subsRes.error && Array.isArray(subsRes.data)) {
+          const localUnsynced = appState.submissions.filter(s => s.syncStatus !== 'synced');
+          const cloudSubs = subsRes.data.map(r => ({
+            id: r.id,
+            formId: r.form_id,
+            activityName: r.activity_name,
+            teamUsername: r.team_username,
+            promoterName: r.promoter_name,
+            answers: r.answers || {},
+            photos: r.photos || {},
+            gps: r.gps || null,
+            submittedAt: r.submitted_at,
+            syncStatus: 'synced'
+          }));
+          const mergedMap = new Map();
+          cloudSubs.forEach(s => mergedMap.set(s.id, s));
+          localUnsynced.forEach(s => mergedMap.set(s.id, s));
+          appState.submissions = Array.from(mergedMap.values()).sort(
+            (a, b) => new Date(b.submittedAt) - new Date(a.submittedAt)
+          );
+        }
+
+        await saveAllToLocalDB();
+        populateActivityDropdowns();
+      } catch (err) {
+        console.error('Pull from Supabase error:', err);
+      }
+    }
+
+    async function manualSyncNow() {
+      if (!navigator.onLine) {
+        showToast('You are offline. Data is safely saved locally.', 'warning');
+        return;
+      }
+      if (!supabaseConnected) {
+        const ok = await initSupabase();
+        if (!ok) {
+          showToast(`Not connected to Supabase (${supabaseErrorReason || 'Check URL/Key'})`, 'error');
+          return;
+        }
+      } else {
+        await syncPendingToSupabase();
+        await pullFromSupabase();
+      }
+      renderAdminDataSection();
+      renderAdminFormsAndTeams();
+      showToast('Supabase Cloud Synced!', 'success');
+    }
+
+    function updateNetworkStatusUI() {
+      const pill = document.getElementById('sync-status-pill');
+      const dot = document.getElementById('network-dot');
+      const label = document.getElementById('network-label');
+      if (!pill || !dot || !label) return;
+
+      const pendingCount = appState.submissions.filter(s => s.syncStatus !== 'synced').length;
+      if (!navigator.onLine) {
+        pill.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 transition active:scale-95';
+        dot.className = 'w-2 h-2 rounded-full bg-iosOrange';
+        label.textContent = pendingCount > 0 ? `Offline • ${pendingCount} Saved Locally` : 'Offline • Local Ready';
+      } else if (!supabaseConnected) {
+        pill.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 transition active:scale-95';
+        dot.className = 'w-2 h-2 rounded-full bg-iosOrange';
+        label.textContent = 'Online • Local Sync';
+      } else if (pendingCount > 0) {
+        pill.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-iosBlue border border-blue-200 transition active:scale-95';
+        dot.className = 'w-2 h-2 rounded-full bg-iosBlue animate-ping';
+        label.textContent = `Syncing (${pendingCount})...`;
+      } else {
+        pill.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 transition active:scale-95';
+        dot.className = 'w-2 h-2 rounded-full bg-iosGreen animate-pulse';
+        label.textContent = 'Online • Supabase Connected';
+      }
+    }
+
+    // ==================== INDEXEDDB STORAGE HELPERS ====================
     async function loadAllFromLocalDB() {
       try {
+        if (!window.localforage) return;
         const [forms, teams, submissions, activeShift] = await Promise.all([
           localforage.getItem(STORE_KEYS.FORMS),
           localforage.getItem(STORE_KEYS.TEAMS),
@@ -1115,6 +1295,7 @@
 
     async function saveAllToLocalDB() {
       try {
+        if (!window.localforage) return;
         await Promise.all([
           localforage.setItem(STORE_KEYS.FORMS, appState.forms),
           localforage.setItem(STORE_KEYS.TEAMS, appState.teams),
@@ -1126,183 +1307,33 @@
       }
     }
 
-    async function pullFromSupabase() {
-      if (!supabaseClient || !supabaseConnected || !navigator.onLine) return;
-      try {
-        const [formsRes, teamsRes, subsRes] = await Promise.all([
-          supabaseClient.from('iin_forms').select('*'),
-          supabaseClient.from('iin_teams').select('*'),
-          supabaseClient.from('iin_submissions').select('*')
-        ]);
-
-        if (!formsRes.error && Array.isArray(formsRes.data) && formsRes.data.length > 0) {
-          appState.forms = formsRes.data.map(f => ({
-            id: f.id,
-            activityName: f.activity_name,
-            description: f.description || '',
-            fields: f.fields || [],
-            createdAt: f.created_at
-          }));
-        }
-
-        if (!teamsRes.error && Array.isArray(teamsRes.data) && teamsRes.data.length > 0) {
-          appState.teams = teamsRes.data.map(t => ({
-            id: t.id,
-            username: t.username,
-            password: t.password,
-            formId: t.form_id
-          }));
-        }
-
-        if (!subsRes.error && Array.isArray(subsRes.data)) {
-          const remoteMap = new Map();
-          subsRes.data.forEach(s => {
-            remoteMap.set(s.id, {
-              id: s.id,
-              formId: s.form_id,
-              activityName: s.activity_name,
-              teamUsername: s.team_username,
-              promoterName: s.promoter_name,
-              answers: s.answers || {},
-              photos: s.photos || {},
-              gps: s.gps || null,
-              submittedAt: s.submitted_at,
-              syncStatus: 'synced'
-            });
-          });
-          // Merge unsynced local entries
-          appState.submissions.forEach(localSub => {
-            if (!remoteMap.has(localSub.id)) {
-              remoteMap.set(localSub.id, localSub);
-            }
-          });
-          appState.submissions = Array.from(remoteMap.values()).sort(
-            (a, b) => new Date(b.submittedAt) - new Date(a.submittedAt)
-          );
-        }
-
-        await saveAllToLocalDB();
-      } catch (err) {
-        console.warn('Pull from Supabase failed:', err);
-      }
-    }
-
-    async function syncPendingToSupabase() {
-      if (!supabaseClient || !supabaseConnected || !navigator.onLine) {
-        updateNetworkStatusUI();
-        return;
-      }
-
-      try {
-        for (const form of appState.forms) {
-          await supabaseClient.from('iin_forms').upsert({
-            id: form.id,
-            activity_name: form.activityName,
-            description: form.description || '',
-            fields: form.fields,
-            created_at: form.createdAt || new Date().toISOString()
-          });
-        }
-
-        for (const team of appState.teams) {
-          await supabaseClient.from('iin_teams').upsert({
-            id: team.id,
-            username: team.username,
-            password: team.password,
-            form_id: team.formId
-          });
-        }
-
-        const pendingSubs = appState.submissions.filter(s => s.syncStatus !== 'synced');
-        for (const sub of pendingSubs) {
-          const { error } = await supabaseClient.from('iin_submissions').upsert({
-            id: sub.id,
-            form_id: sub.formId,
-            activity_name: sub.activityName,
-            team_username: sub.teamUsername,
-            promoter_name: sub.promoterName,
-            answers: sub.answers,
-            photos: sub.photos || {},
-            gps: sub.gps || null,
-            submitted_at: sub.submittedAt
-          });
-          if (!error) {
-            sub.syncStatus = 'synced';
-          }
-        }
-
-        await saveAllToLocalDB();
-      } catch (err) {
-        console.warn('Sync pending error:', err);
-      }
-
-      updateNetworkStatusUI();
-    }
-
-    async function manualSyncNow() {
-      if (!navigator.onLine) {
-        showToast('You are offline. Data is safely saved locally.', 'warning');
-        return;
-      }
-      if (!supabaseConnected) {
-        await initSupabase();
-      } else {
-        await syncPendingToSupabase();
-        await pullFromSupabase();
-      }
-      renderAdminDataSection();
-      renderAdminFormsAndTeams();
-      showToast('Sync check completed!', 'success');
-    }
-
-    function updateNetworkStatusUI() {
-      const pill = document.getElementById('sync-status-pill');
-      const dot = document.getElementById('network-dot');
-      const label = document.getElementById('network-label');
-      if (!pill || !dot || !label) return;
-
-      const pendingCount = appState.submissions.filter(s => s.syncStatus !== 'synced').length;
-      if (!navigator.onLine) {
-        pill.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 transition active:scale-95';
-        dot.className = 'w-2 h-2 rounded-full bg-iosOrange';
-        label.textContent = pendingCount > 0 ? `Offline • ${pendingCount} Saved Locally` : 'Offline • Local Ready';
-      } else if (pendingCount > 0 && supabaseConnected) {
-        pill.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-blue-50 text-iosBlue border border-blue-200 transition active:scale-95';
-        dot.className = 'w-2 h-2 rounded-full bg-iosBlue animate-ping';
-        label.textContent = `Syncing (${pendingCount})...`;
-      } else {
-        pill.className = 'flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 transition active:scale-95';
-        dot.className = 'w-2 h-2 rounded-full bg-iosGreen animate-pulse';
-        label.textContent = 'Online • Synced';
-      }
-    }
-
     // ==================== NAVIGATION & AUTH ====================
     function navigateTo(view) {
-      document.getElementById('view-landing').classList.add('hidden');
-      document.getElementById('view-admin').classList.add('hidden');
-      document.getElementById('view-field').classList.add('hidden');
+      ['landing', 'admin', 'field'].forEach(v => {
+        const el = document.getElementById(`view-${v}`);
+        if (el) el.classList.add('hidden');
+      });
+      const target = document.getElementById(`view-${view}`);
+      if (target) target.classList.remove('hidden');
 
       const homeBtn = document.getElementById('global-home-btn');
-      if (view === 'landing') {
-        homeBtn.classList.add('hidden');
-        homeBtn.classList.remove('flex');
-      } else {
-        homeBtn.classList.remove('hidden');
-        homeBtn.classList.add('flex');
+      if (homeBtn) {
+        if (view === 'landing') {
+          homeBtn.classList.add('hidden');
+          homeBtn.classList.remove('flex');
+        } else {
+          homeBtn.classList.remove('hidden');
+          homeBtn.classList.add('flex');
+        }
       }
-
-      document.getElementById(`view-${view}`).classList.remove('hidden');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     function openAdminPanel() {
       navigateTo('admin');
-      const isAuth = sessionStorage.getItem(STORE_KEYS.ADMIN_AUTH) === 'true';
-      if (isAuth) {
+      if (appState.adminLoggedIn) {
         document.getElementById('admin-login-card').classList.add('hidden');
         document.getElementById('admin-workspace').classList.remove('hidden');
-        populateActivityFilters();
+        populateActivityDropdowns();
         renderAdminDataSection();
         renderAdminFormsAndTeams();
       } else {
@@ -1316,52 +1347,60 @@
       const pass = (document.getElementById('admin-login-password').value || '').trim();
 
       if (user === 'Admin' && pass === '8121') {
-        sessionStorage.setItem(STORE_KEYS.ADMIN_AUTH, 'true');
+        appState.adminLoggedIn = true;
         document.getElementById('admin-login-card').classList.add('hidden');
         document.getElementById('admin-workspace').classList.remove('hidden');
-        populateActivityFilters();
+        populateActivityDropdowns();
         renderAdminDataSection();
         renderAdminFormsAndTeams();
         showToast('Welcome to Insight India Network Admin Console', 'success');
       } else {
-        showToast('Invalid Admin credentials. Please check username and password.', 'error');
+        showToast('Invalid Admin credentials! Use Admin / 8121', 'error');
       }
     }
 
     function logoutAdminPanel() {
-      sessionStorage.removeItem(STORE_KEYS.ADMIN_AUTH);
+      appState.adminLoggedIn = false;
       document.getElementById('admin-login-username').value = '';
       document.getElementById('admin-login-password').value = '';
-      document.getElementById('admin-workspace').classList.add('hidden');
-      document.getElementById('admin-login-card').classList.remove('hidden');
-      showToast('Admin logged out', 'info');
+      navigateTo('landing');
+    }
+
+    function openFieldPortal() {
+      navigateTo('field');
+      if (appState.activeShift) {
+        resumeActiveShiftUI();
+      } else {
+        document.getElementById('field-login-card').classList.remove('hidden');
+        document.getElementById('field-shift-setup-card').classList.add('hidden');
+        document.getElementById('field-workspace').classList.add('hidden');
+      }
     }
 
     function switchAdminTab(tab) {
       ['create', 'data', 'analytics', 'forms'].forEach(t => {
         const panel = document.getElementById(`admin-tab-${t}`);
         const btn = document.getElementById(`admin-tab-btn-${t}`);
-        if (t === tab) {
-          panel.classList.remove('hidden');
-          btn.className = 'admin-tab-btn py-2 px-3 rounded-xl text-xs sm:text-sm font-bold bg-white text-gray-900 shadow-sm transition';
-        } else {
-          panel.classList.add('hidden');
+        if (panel) panel.classList.add('hidden');
+        if (btn) {
           btn.className = 'admin-tab-btn py-2 px-3 rounded-xl text-xs sm:text-sm font-semibold text-gray-500 hover:text-gray-900 transition';
         }
       });
 
-      if (tab === 'data') {
-        populateActivityFilters();
-        renderAdminDataSection();
-      } else if (tab === 'analytics') {
-        populateActivityFilters();
-        populateAnalyticsSelectors();
+      const activePanel = document.getElementById(`admin-tab-${tab}`);
+      const activeBtn = document.getElementById(`admin-tab-btn-${tab}`);
+      if (activePanel) activePanel.classList.remove('hidden');
+      if (activeBtn) {
+        activeBtn.className = 'admin-tab-btn py-2 px-3 rounded-xl text-xs sm:text-sm font-bold bg-white text-gray-900 shadow-sm transition';
+      }
+
+      if (tab === 'data') renderAdminDataSection();
+      if (tab === 'analytics') {
+        populateActivityDropdowns();
         updateAdminChart();
         renderPivotTable();
-      } else if (tab === 'forms') {
-        populateActivityFilters();
-        renderAdminFormsAndTeams();
       }
+      if (tab === 'forms') renderAdminFormsAndTeams();
     }
 
     // ==================== ADMIN TAB A: FORM BUILDER ====================
@@ -1378,7 +1417,7 @@
     function addFieldToBuilder() {
       const label = (document.getElementById('field-label-input').value || '').trim();
       const type = document.getElementById('field-type-select').value;
-      const optionsRaw = (document.getElementById('field-options-input').value || '').trim();
+      const rawOpts = (document.getElementById('field-options-input').value || '').trim();
       const isMandatory = document.getElementById('field-mandatory-toggle').checked;
       const isSummary = document.getElementById('field-summary-toggle').checked;
       const isDefault = document.getElementById('field-default-toggle').checked;
@@ -1390,9 +1429,9 @@
 
       let options = [];
       if (type === 'radio' || type === 'checkbox') {
-        options = optionsRaw.split(',').map(o => o.trim()).filter(Boolean);
+        options = rawOpts.split(',').map(o => o.trim()).filter(Boolean);
         if (options.length < 2) {
-          showToast('Please enter at least 2 comma-separated options.', 'error');
+          showToast('Please provide at least 2 comma-separated options.', 'error');
           return;
         }
       }
@@ -1413,57 +1452,57 @@
       document.getElementById('field-default-toggle').checked = false;
 
       renderBuilderFields();
-      showToast(`Added "${label}" to form`, 'success');
+      showToast('Field added to form preview', 'success');
     }
 
-    function removeBuilderField(index) {
-      appState.builderFields.splice(index, 1);
+    function removeBuilderField(idx) {
+      appState.builderFields.splice(idx, 1);
+      renderBuilderFields();
+    }
+
+    function clearBuilder() {
+      appState.builderFields = [];
+      document.getElementById('builder-activity-name').value = '';
+      document.getElementById('builder-activity-desc').value = '';
       renderBuilderFields();
     }
 
     function renderBuilderFields() {
       const container = document.getElementById('builder-fields-list');
       const countBadge = document.getElementById('builder-field-count');
+      if (!container || !countBadge) return;
+
       countBadge.textContent = `${appState.builderFields.length} Fields`;
 
       if (appState.builderFields.length === 0) {
         container.innerHTML = `
-          <div class="text-center py-12 px-4 border-2 border-dashed border-gray-200 rounded-2xl">
-            <i class="fa-solid fa-layer-group text-3xl text-gray-300 mb-2"></i>
-            <p class="text-sm font-semibold text-gray-500">No questions added yet</p>
-            <p class="text-xs text-gray-400 mt-1">Use the panel on the left to add Textboxes, Numbers, Radio buttons, or GPS Photos.</p>
+          <div class="text-center py-12 px-4 border-2 border-dashed border-gray-200 rounded-2xl text-gray-400">
+            <i class="fa-solid fa-list-check text-3xl mb-2"></i>
+            <p class="text-sm font-semibold text-gray-600">No fields added yet</p>
+            <p class="text-xs mt-1">Add questions on the left to build your field campaign form.</p>
           </div>
         `;
         return;
       }
 
       container.innerHTML = appState.builderFields.map((f, idx) => `
-        <div class="p-3.5 rounded-2xl bg-iosBg/70 border border-gray-200/70 flex items-center justify-between gap-3">
-          <div class="min-w-0">
+        <div class="p-3.5 rounded-2xl bg-iosBg/80 border border-gray-200/70 flex items-center justify-between gap-3">
+          <div>
             <div class="flex flex-wrap items-center gap-1.5">
-              <span class="text-xs font-bold text-gray-400">#${idx + 1}</span>
-              <span class="text-sm font-bold text-gray-900 truncate">${escapeHtml(f.label)}</span>
-              ${f.isMandatory ? '<span class="px-1.5 py-0.5 rounded bg-red-100 text-iosRed text-[10px] font-bold">Required</span>' : ''}
-              ${f.isSummary ? '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-iosPurple text-[10px] font-bold">Evening Summary</span>' : ''}
-              ${f.isDefault ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">Shift Default</span>' : ''}
+              <span class="text-xs font-extrabold text-gray-900">${idx + 1}. ${escapeHtml(f.label)}</span>
+              ${f.isMandatory ? '<span class="px-1.5 py-0.5 text-[10px] rounded bg-red-100 text-iosRed font-bold">Required</span>' : ''}
+              ${f.isDefault ? '<span class="px-1.5 py-0.5 text-[10px] rounded bg-amber-100 text-amber-800 font-bold">Default Shift</span>' : ''}
+              ${f.isSummary ? '<span class="px-1.5 py-0.5 text-[10px] rounded bg-purple-100 text-iosPurple font-bold">Summary</span>' : ''}
             </div>
-            <p class="text-[11px] text-gray-500 mt-1">
-              Type: <span class="font-semibold uppercase">${f.type}</span>
-              ${f.options && f.options.length ? ` • Options: [${f.options.map(escapeHtml).join(', ')}]` : ''}
+            <p class="text-[11px] text-gray-500 mt-0.5 uppercase font-semibold">
+              Type: ${escapeHtml(f.type)} ${f.options && f.options.length ? '• Options: ' + escapeHtml(f.options.join(', ')) : ''}
             </p>
           </div>
-          <button onclick="removeBuilderField(${idx})" class="w-8 h-8 rounded-xl bg-white text-iosRed hover:bg-red-50 flex items-center justify-center shrink-0 transition">
+          <button onclick="removeBuilderField(${idx})" class="w-8 h-8 rounded-xl bg-white text-iosRed hover:bg-red-50 flex items-center justify-center shadow-sm">
             <i class="fa-solid fa-trash-can text-xs"></i>
           </button>
         </div>
       `).join('');
-    }
-
-    function clearBuilder() {
-      document.getElementById('builder-activity-name').value = '';
-      document.getElementById('builder-activity-desc').value = '';
-      appState.builderFields = [];
-      renderBuilderFields();
     }
 
     async function saveCustomForm() {
@@ -1475,7 +1514,7 @@
         return;
       }
       if (appState.builderFields.length === 0) {
-        showToast('Please add at least one field to the form.', 'error');
+        showToast('Please add at least one question to the form.', 'error');
         return;
       }
 
@@ -1483,39 +1522,55 @@
         id: 'form_' + Date.now(),
         activityName,
         description,
-        fields: [...appState.builderFields],
+        fields: JSON.parse(JSON.stringify(appState.builderFields)),
         createdAt: new Date().toISOString()
       };
 
       appState.forms.unshift(newForm);
       await saveAllToLocalDB();
-      await syncPendingToSupabase();
+
+      if (supabaseConnected && supabaseClient && navigator.onLine) {
+        await supabaseClient.from('iin_forms').upsert({
+          id: newForm.id,
+          activity_name: newForm.activityName,
+          description: newForm.description,
+          fields: newForm.fields,
+          created_at: newForm.createdAt
+        });
+      }
 
       clearBuilder();
-      populateActivityFilters();
+      populateActivityDropdowns();
       renderAdminFormsAndTeams();
-      showToast(`Published "${activityName}"! Assign it to a team in Tab D.`, 'success');
       switchAdminTab('forms');
+      showToast(`Form "${activityName}" published!`, 'success');
     }
 
     // ==================== ADMIN TAB B: DATA TABLE, SEARCH & EXPORTS ====================
-    function populateActivityFilters() {
-      const activities = Array.from(new Set(appState.forms.map(f => f.activityName)));
-      const selectors = [
-        'admin-data-activity-filter',
-        'admin-analytics-activity-filter',
-        'filter-forms-activity',
-        'filter-teams-activity'
-      ];
+    function populateActivityDropdowns() {
+      const activities = Array.from(new Set([
+        ...appState.forms.map(f => f.activityName),
+        ...appState.submissions.map(s => s.activityName)
+      ])).filter(Boolean);
 
-      selectors.forEach(selId => {
-        const el = document.getElementById(selId);
-        if (!el) return;
-        const current = el.value || 'ALL';
-        el.innerHTML = `<option value="ALL">All Activities</option>` +
-          activities.map(act => `<option value="${escapeHtml(act)}">${escapeHtml(act)}</option>`).join('');
-        if (activities.includes(current)) el.value = current;
+      const optionsHtml = '<option value="ALL">All Activities</option>' +
+        activities.map(a => `<option value="${escapeHtml(a)}">${escapeHtml(a)}</option>`).join('');
+
+      ['admin-data-activity-filter', 'admin-analytics-activity-filter', 'filter-forms-activity', 'filter-teams-activity'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          const prev = el.value;
+          el.innerHTML = optionsHtml;
+          if (prev && (prev === 'ALL' || activities.includes(prev))) el.value = prev;
+        }
       });
+
+      const teamFormSelect = document.getElementById('new-team-form-select');
+      if (teamFormSelect) {
+        teamFormSelect.innerHTML = appState.forms.map(f =>
+          `<option value="${escapeHtml(f.id)}">${escapeHtml(f.activityName)}</option>`
+        ).join('');
+      }
     }
 
     function getFilteredAdminSubmissions() {
@@ -1525,222 +1580,160 @@
       return appState.submissions.filter(sub => {
         if (actFilter !== 'ALL' && sub.activityName !== actFilter) return false;
         if (!query) return true;
-
-        const haystack = [
+        const blob = [
           sub.activityName,
-          sub.promoterName,
           sub.teamUsername,
+          sub.promoterName,
           sub.gps ? `${sub.gps.lat},${sub.gps.lng}` : '',
           ...Object.values(sub.answers || {}).map(v => Array.isArray(v) ? v.join(' ') : String(v))
         ].join(' ').toLowerCase();
-
-        return haystack.includes(query);
+        return blob.includes(query);
       });
     }
 
     function handleAdminDataSearchInput() {
       const input = document.getElementById('admin-data-search');
       const clearBtn = document.getElementById('admin-search-clear-btn');
-      const suggBox = document.getElementById('admin-search-suggestions');
-      const q = (input.value || '').trim();
-
-      if (q.length > 0) {
-        clearBtn.classList.remove('hidden');
-      } else {
-        clearBtn.classList.add('hidden');
+      if (clearBtn && input) {
+        clearBtn.classList.toggle('hidden', !input.value);
       }
-
-      renderAdminDataSection();
-
-      if (!q) {
-        suggBox.classList.add('hidden');
-        return;
-      }
-
-      const candidates = new Set();
-      appState.submissions.forEach(s => {
-        if (s.promoterName) candidates.add(s.promoterName);
-        if (s.teamUsername) candidates.add(s.teamUsername);
-        if (s.activityName) candidates.add(s.activityName);
-        Object.values(s.answers || {}).forEach(val => {
-          if (typeof val === 'string' && val.length < 45) candidates.add(val);
-        });
-      });
-
-      const matches = Array.from(candidates)
-        .filter(c => c.toLowerCase().includes(q.toLowerCase()) && c.toLowerCase() !== q.toLowerCase())
-        .slice(0, 6);
-
-      if (matches.length === 0) {
-        suggBox.classList.add('hidden');
-        return;
-      }
-
-      suggBox.innerHTML = matches.map(m => `
-        <button type="button" onclick="applyAdminSearchSuggestion('${escapeHtml(m).replace(/'/g, "\\'")}')" class="w-full text-left px-4 py-2.5 text-xs font-semibold text-gray-700 hover:bg-blue-50 hover:text-iosBlue flex items-center gap-2">
-          <i class="fa-solid fa-magnifying-glass text-gray-400 text-[10px]"></i>
-          <span>${escapeHtml(m)}</span>
-        </button>
-      `).join('');
-      suggBox.classList.remove('hidden');
-    }
-
-    function applyAdminSearchSuggestion(val) {
-      document.getElementById('admin-data-search').value = val;
-      document.getElementById('admin-search-suggestions').classList.add('hidden');
       renderAdminDataSection();
     }
 
     function clearAdminDataSearch() {
-      document.getElementById('admin-data-search').value = '';
-      document.getElementById('admin-search-clear-btn').classList.add('hidden');
-      document.getElementById('admin-search-suggestions').classList.add('hidden');
-      renderAdminDataSection();
+      const input = document.getElementById('admin-data-search');
+      if (input) input.value = '';
+      handleAdminDataSearchInput();
     }
 
     function renderAdminDataSection() {
       const container = document.getElementById('admin-data-table-container');
       const badge = document.getElementById('admin-records-badge');
-      if (!container) return;
+      if (!container || !badge) return;
 
       const records = getFilteredAdminSubmissions();
-      badge.textContent = `${records.length} Record${records.length === 1 ? '' : 's'}`;
+      badge.textContent = `${records.length} Records`;
 
       if (records.length === 0) {
         container.innerHTML = `
-          <div class="text-center py-12 px-4">
-            <i class="fa-solid fa-database text-3xl text-gray-300 mb-2"></i>
-            <p class="text-sm font-bold text-gray-600">No records match your filter</p>
-            <p class="text-xs text-gray-400 mt-1">Field team submissions will appear here automatically.</p>
+          <div class="p-10 text-center text-gray-400">
+            <i class="fa-solid fa-database text-3xl mb-2"></i>
+            <p class="text-sm font-semibold text-gray-600">No field records found</p>
+            <p class="text-xs mt-1">Submissions from the Field Team Portal will appear here automatically.</p>
           </div>
         `;
         return;
       }
 
-      // Collect dynamic question columns across filtered records
-      const dynamicKeys = [];
-      records.forEach(r => {
-        Object.keys(r.answers || {}).forEach(k => {
-          if (!dynamicKeys.includes(k)) dynamicKeys.push(k);
-        });
-      });
+      const dynamicKeys = new Set();
+      records.forEach(r => Object.keys(r.answers || {}).forEach(k => dynamicKeys.add(k)));
+      const cols = Array.from(dynamicKeys);
 
-      const thead = `
-        <thead class="bg-iosBg/80 text-gray-500 text-[11px] uppercase border-b border-gray-200">
-          <tr>
-            <th class="py-3 px-3 whitespace-nowrap">#</th>
-            <th class="py-3 px-3 whitespace-nowrap">Date & Time</th>
-            <th class="py-3 px-3 whitespace-nowrap">Activity</th>
-            <th class="py-3 px-3 whitespace-nowrap">Promoter / Team</th>
-            ${dynamicKeys.map(k => `<th class="py-3 px-3 whitespace-nowrap">${escapeHtml(k)}</th>`).join('')}
-            <th class="py-3 px-3 whitespace-nowrap">GPS & Photos</th>
-            <th class="py-3 px-3 text-right whitespace-nowrap">Actions</th>
-          </tr>
-        </thead>
-      `;
-
-      const tbody = records.map((rec, i) => {
-        const dt = new Date(rec.submittedAt).toLocaleString('en-IN', {
-          day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
-        });
-        const photoEntries = Object.entries(rec.photos || {}).filter(([, src]) => !!src);
-
-        return `
-          <tr class="border-b border-gray-100 hover:bg-blue-50/30 transition text-xs">
-            <td class="py-3 px-3 font-bold text-gray-400">${i + 1}</td>
-            <td class="py-3 px-3 whitespace-nowrap font-medium text-gray-700">${escapeHtml(dt)}</td>
-            <td class="py-3 px-3 whitespace-nowrap">
-              <span class="px-2 py-0.5 rounded-md bg-blue-50 text-iosBlue font-bold">${escapeHtml(rec.activityName)}</span>
-            </td>
-            <td class="py-3 px-3 whitespace-nowrap">
-              <div class="font-bold text-gray-900">${escapeHtml(rec.promoterName || '-')}</div>
-              <div class="text-[10px] text-gray-400">@${escapeHtml(rec.teamUsername || '-')}</div>
-            </td>
-            ${dynamicKeys.map(k => {
-              const rawVal = rec.answers ? rec.answers[k] : '';
-              const displayVal = Array.isArray(rawVal) ? rawVal.join(', ') : (rawVal ?? '-');
-              return `<td class="py-3 px-3 whitespace-nowrap font-medium text-gray-800">${escapeHtml(String(displayVal || '-'))}</td>`;
+      container.innerHTML = `
+        <table class="w-full text-left text-xs whitespace-nowrap">
+          <thead class="bg-iosBg text-gray-500 uppercase text-[10px] font-bold border-b border-gray-200">
+            <tr>
+              <th class="py-3 px-3">#</th>
+              <th class="py-3 px-3">Date & Time</th>
+              <th class="py-3 px-3">Activity</th>
+              <th class="py-3 px-3">Promoter / Team</th>
+              ${cols.map(c => `<th class="py-3 px-3">${escapeHtml(c)}</th>`).join('')}
+              <th class="py-3 px-3">Photos</th>
+              <th class="py-3 px-3">GPS</th>
+              <th class="py-3 px-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100">
+            ${records.map((r, i) => {
+              const photoEntries = Object.entries(r.photos || {}).filter(([, val]) => val);
+              return `
+                <tr class="hover:bg-blue-50/30 transition">
+                  <td class="py-2.5 px-3 font-bold text-gray-500">${i + 1}</td>
+                  <td class="py-2.5 px-3 text-gray-600">${new Date(r.submittedAt).toLocaleString()}</td>
+                  <td class="py-2.5 px-3 font-bold text-gray-900">${escapeHtml(r.activityName)}</td>
+                  <td class="py-2.5 px-3">
+                    <div class="font-bold text-gray-800">${escapeHtml(r.promoterName)}</div>
+                    <div class="text-[10px] text-gray-400">@${escapeHtml(r.teamUsername)}</div>
+                  </td>
+                  ${cols.map(c => {
+                    const val = r.answers?.[c];
+                    const disp = Array.isArray(val) ? val.join(', ') : (val ?? '-');
+                    return `<td class="py-2.5 px-3 text-gray-700 max-w-[200px] truncate">${escapeHtml(String(disp))}</td>`;
+                  }).join('')}
+                  <td class="py-2.5 px-3">
+                    <div class="flex items-center gap-1">
+                      ${photoEntries.map(([lbl, src]) => `
+                        <img src="${src}" title="${escapeHtml(lbl)}" class="w-8 h-8 rounded-lg object-cover border border-gray-200" />
+                      `).join('') || '<span class="text-gray-400">-</span>'}
+                    </div>
+                  </td>
+                  <td class="py-2.5 px-3 text-[11px] font-mono text-gray-600">
+                    ${r.gps ? `${Number(r.gps.lat).toFixed(4)}, ${Number(r.gps.lng).toFixed(4)}` : '-'}
+                  </td>
+                  <td class="py-2.5 px-3 text-right space-x-1">
+                    <button onclick="openEditRecordModal('${r.id}')" class="px-2.5 py-1 rounded-lg bg-blue-50 text-iosBlue font-bold hover:bg-blue-100">Edit</button>
+                    <button onclick="requestProtectedDelete('submission', '${r.id}', 'Delete this field record permanently?')" class="px-2.5 py-1 rounded-lg bg-red-50 text-iosRed font-bold hover:bg-red-100">Delete</button>
+                  </td>
+                </tr>
+              `;
             }).join('')}
-            <td class="py-3 px-3 whitespace-nowrap">
-              <div class="flex items-center gap-1.5">
-                ${photoEntries.map(([lbl, src]) => `
-                  <a href="${src}" target="_blank" title="${escapeHtml(lbl)}">
-                    <img src="${src}" class="w-8 h-8 rounded-lg object-cover border border-gray-200 hover:scale-110 transition" />
-                  </a>
-                `).join('')}
-                ${rec.gps ? `<span class="text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-mono">${Number(rec.gps.lat).toFixed(4)},${Number(rec.gps.lng).toFixed(4)}</span>` : '<span class="text-gray-400">-</span>'}
-              </div>
-            </td>
-            <td class="py-3 px-3 text-right whitespace-nowrap">
-              <button onclick="openEditModal('${rec.id}')" class="px-2.5 py-1 rounded-lg bg-blue-50 text-iosBlue hover:bg-blue-100 font-semibold mr-1">
-                <i class="fa-solid fa-pen"></i>
-              </button>
-              <button onclick="requestProtectedDelete('submission', '${rec.id}', 'Delete this submission record?')" class="px-2.5 py-1 rounded-lg bg-red-50 text-iosRed hover:bg-red-100 font-semibold">
-                <i class="fa-solid fa-trash"></i>
-              </button>
-            </td>
-          </tr>
-        `;
-      }).join('');
-
-      container.innerHTML = `<table class="w-full text-left border-collapse">${thead}<tbody>${tbody}</tbody></table>`;
+          </tbody>
+        </table>
+      `;
     }
 
-    function openEditModal(subId) {
-      const sub = appState.submissions.find(s => s.id === subId);
-      if (!sub) return;
-      appState.editingSubmissionId = subId;
+    function openEditRecordModal(id) {
+      const rec = appState.submissions.find(s => s.id === id);
+      if (!rec) return;
+      appState.editingRecordId = id;
 
       const body = document.getElementById('edit-modal-body');
-      const answerKeys = Object.keys(sub.answers || {});
-
+      const answerKeys = Object.keys(rec.answers || {});
       body.innerHTML = `
         <div>
-          <label class="block text-xs font-bold uppercase text-gray-500 mb-1">Promoter Name</label>
-          <input type="text" id="edit-promoter-input" value="${escapeHtml(sub.promoterName || '')}" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-semibold outline-none focus:ring-2 focus:ring-iosBlue" />
+          <label class="block text-xs font-bold text-gray-500 mb-1">Promoter Name</label>
+          <input type="text" id="edit-rec-promoter" value="${escapeHtml(rec.promoterName || '')}" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-semibold outline-none" />
         </div>
         ${answerKeys.map((k, idx) => {
-          const val = Array.isArray(sub.answers[k]) ? sub.answers[k].join(', ') : (sub.answers[k] ?? '');
+          const val = Array.isArray(rec.answers[k]) ? rec.answers[k].join(', ') : (rec.answers[k] ?? '');
           return `
             <div>
-              <label class="block text-xs font-bold uppercase text-gray-500 mb-1">${escapeHtml(k)}</label>
-              <input type="text" data-edit-key="${escapeHtml(k)}" id="edit-ans-${idx}" value="${escapeHtml(String(val))}" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-medium outline-none focus:ring-2 focus:ring-iosBlue" />
+              <label class="block text-xs font-bold text-gray-500 mb-1">${escapeHtml(k)}</label>
+              <input type="text" data-edit-key="${escapeHtml(k)}" id="edit-ans-${idx}" value="${escapeHtml(String(val))}" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm outline-none" />
             </div>
           `;
         }).join('')}
       `;
-
       document.getElementById('edit-record-modal').classList.remove('hidden');
     }
 
     function closeEditModal() {
-      appState.editingSubmissionId = null;
+      appState.editingRecordId = null;
       document.getElementById('edit-record-modal').classList.add('hidden');
     }
 
     async function saveEditedRecord() {
-      const sub = appState.submissions.find(s => s.id === appState.editingSubmissionId);
-      if (!sub) return;
+      const rec = appState.submissions.find(s => s.id === appState.editingRecordId);
+      if (!rec) return;
 
-      sub.promoterName = (document.getElementById('edit-promoter-input').value || '').trim();
+      rec.promoterName = (document.getElementById('edit-rec-promoter').value || '').trim() || rec.promoterName;
       document.querySelectorAll('[data-edit-key]').forEach(inp => {
         const key = inp.getAttribute('data-edit-key');
-        sub.answers[key] = inp.value;
+        rec.answers[key] = inp.value.trim();
       });
-      sub.syncStatus = 'pending';
+      rec.syncStatus = 'pending';
 
       await saveAllToLocalDB();
       await syncPendingToSupabase();
       closeEditModal();
       renderAdminDataSection();
-      showToast('Record updated successfully!', 'success');
+      showToast('Record updated successfully', 'success');
     }
 
-    // ==================== SENTENCE CASE EXCEL EXPORT ====================
     function toSentenceCase(str) {
-      const clean = String(str || '').trim();
-      if (!clean) return '';
-      return clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
+      const s = String(str ?? '').trim();
+      if (!s) return '';
+      return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
     }
 
     function exportToExcel() {
@@ -1750,43 +1743,40 @@
         return;
       }
 
-      const rows = records.map((rec, idx) => {
+      const rows = records.map((r, idx) => {
         const row = {
           'S.No': idx + 1,
-          'Date & Time': new Date(rec.submittedAt).toLocaleString('en-IN'),
-          'Activity Name': toSentenceCase(rec.activityName),
-          'Team Username': rec.teamUsername || '',
-          'Promoter Name': toSentenceCase(rec.promoterName)
+          'Activity Name': toSentenceCase(r.activityName),
+          'Promoter Name': toSentenceCase(r.promoterName),
+          'Team ID': r.teamUsername,
+          'Submitted Date': new Date(r.submittedAt).toLocaleString(),
+          'GPS Coordinates': r.gps ? `${r.gps.lat}, ${r.gps.lng}` : ''
         };
-
-        Object.entries(rec.answers || {}).forEach(([k, v]) => {
-          const valStr = Array.isArray(v) ? v.join(', ') : String(v ?? '');
-          row[toSentenceCase(k)] = /^\d+$/.test(valStr) ? valStr : toSentenceCase(valStr);
+        Object.entries(r.answers || {}).forEach(([k, v]) => {
+          const val = Array.isArray(v) ? v.join(', ') : String(v ?? '');
+          row[toSentenceCase(k)] = /^\d+$/.test(val) ? val : toSentenceCase(val);
         });
-
-        row['GPS Coordinates'] = rec.gps ? `${rec.gps.lat}, ${rec.gps.lng}` : 'N/A';
         return row;
       });
 
-      const worksheet = XLSX.utils.json_to_sheet(rows);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Field Data');
-      XLSX.writeFile(workbook, `Insight_India_Network_Data_${new Date().toISOString().slice(0, 10)}.xlsx`);
-      showToast('Excel downloaded!', 'success');
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Field Data');
+      XLSX.writeFile(wb, `InsightIndiaNetwork_Report_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast('Excel report downloaded!', 'success');
     }
 
-    // ==================== POWERPOINT EXPORT (4 CLEAN GPS PHOTOS PER SLIDE) ====================
     async function exportToPPTWith4Photos() {
       const records = getFilteredAdminSubmissions();
       const photoItems = [];
 
-      records.forEach(rec => {
-        Object.entries(rec.photos || {}).forEach(([label, dataUrl]) => {
-          if (dataUrl && dataUrl.startsWith('data:image')) {
+      records.forEach(r => {
+        Object.entries(r.photos || {}).forEach(([label, dataUrl]) => {
+          if (dataUrl && typeof dataUrl === 'string' && dataUrl.startsWith('data:image')) {
             photoItems.push({
               dataUrl,
-              activity: rec.activityName,
-              promoter: rec.promoterName,
+              activity: r.activityName,
+              promoter: r.promoterName,
               label
             });
           }
@@ -1801,30 +1791,18 @@
       const pptx = new PptxGenJS();
       pptx.layout = 'LAYOUT_WIDE';
 
-      // Title Slide
-      const titleSlide = pptx.addSlide();
-      titleSlide.background = { color: '0F172A' };
-      titleSlide.addText('insight india NETWORK', {
-        x: 0.8, y: 2.2, w: 11.7, h: 1,
-        fontSize: 40, bold: true, color: 'FFFFFF', align: 'center'
-      });
-      titleSlide.addText(`On-Ground Campaign Photo Report • ${photoItems.length} GPS Verified Photos`, {
-        x: 0.8, y: 3.3, w: 11.7, h: 0.6,
-        fontSize: 18, color: '38BDF8', align: 'center'
-      });
-
-      // 4 Clean Photos per Slide (2x2 Grid, no overlapping text boxes on images)
-      const positions = [
-        { x: 0.5, y: 0.45, w: 5.9, h: 3.1 },
-        { x: 6.9, y: 0.45, w: 5.9, h: 3.1 },
-        { x: 0.5, y: 3.9, w: 5.9, h: 3.1 },
-        { x: 6.9, y: 3.9, w: 5.9, h: 3.1 }
-      ];
-
       for (let i = 0; i < photoItems.length; i += 4) {
         const slide = pptx.addSlide();
-        slide.background = { color: 'F8FAFC' };
+        slide.background = { color: 'FFFFFF' };
+
         const chunk = photoItems.slice(i, i + 4);
+        const positions = [
+          { x: 0.4, y: 0.35, w: 6.1, h: 3.3 },
+          { x: 6.8, y: 0.35, w: 6.1, h: 3.3 },
+          { x: 0.4, y: 3.85, w: 6.1, h: 3.3 },
+          { x: 6.8, y: 3.85, w: 6.1, h: 3.3 }
+        ];
+
         chunk.forEach((item, idx) => {
           const pos = positions[idx];
           slide.addImage({
@@ -1838,12 +1816,14 @@
         });
       }
 
-      await pptx.writeFile({ fileName: `Insight_India_Network_Photos_${new Date().toISOString().slice(0, 10)}.pptx` });
-      showToast('PowerPoint (4 photos per slide) downloaded!', 'success');
+      await pptx.writeFile({ fileName: `InsightIndiaNetwork_Photos_${new Date().toISOString().slice(0, 10)}.pptx` });
+      showToast(`PPT downloaded (${Math.ceil(photoItems.length / 4)} slides, 4 photos/slide)!`, 'success');
     }
 
     // ==================== ADMIN TAB C: ANALYTICS & PIVOT TABLE ====================
     function syncAnalyticsActivityFilter(val) {
+      const dataFilter = document.getElementById('admin-data-activity-filter');
+      if (dataFilter) dataFilter.value = val;
       updateAdminChart();
       renderPivotTable();
     }
@@ -1853,61 +1833,22 @@
       return appState.submissions.filter(s => act === 'ALL' || s.activityName === act);
     }
 
-    function populateAnalyticsSelectors() {
-      const records = getAnalyticsRecords();
-      const dynamicKeys = new Set();
-      records.forEach(r => Object.keys(r.answers || {}).forEach(k => dynamicKeys.add(k)));
-
-      const chartField = document.getElementById('chart-field-select');
-      const pivotRow = document.getElementById('pivot-row-select');
-      const pivotCol = document.getElementById('pivot-col-select');
-
-      const baseOpts = [
-        { value: 'activityName', label: 'Activity' },
-        { value: 'promoterName', label: 'Promoter' },
-        { value: 'teamUsername', label: 'Team ID' }
-      ];
-      const dynOpts = Array.from(dynamicKeys).map(k => ({ value: `ans:${k}`, label: k }));
-      const allOpts = [...baseOpts, ...dynOpts];
-
-      if (chartField) {
-        chartField.innerHTML = allOpts.map(o => `<option value="${escapeHtml(o.value)}">Group by: ${escapeHtml(o.label)}</option>`).join('');
-      }
-      if (pivotRow) {
-        pivotRow.innerHTML = allOpts.map(o => `<option value="${escapeHtml(o.value)}">Row: ${escapeHtml(o.label)}</option>`).join('');
-        pivotRow.value = 'promoterName';
-      }
-      if (pivotCol) {
-        pivotCol.innerHTML = allOpts.map(o => `<option value="${escapeHtml(o.value)}">Col: ${escapeHtml(o.label)}</option>`).join('');
-        pivotCol.value = dynOpts[0] ? dynOpts[0].value : 'activityName';
-      }
-    }
-
-    function extractFieldVal(rec, selector) {
-      if (selector.startsWith('ans:')) {
-        const key = selector.slice(4);
-        const val = rec.answers ? rec.answers[key] : '';
-        return Array.isArray(val) ? (val[0] || 'Unspecified') : (String(val || 'Unspecified'));
-      }
-      return String(rec[selector] || 'Unspecified');
-    }
-
     function updateAdminChart() {
       const canvas = document.getElementById('admin-analytics-chart');
-      if (!canvas) return;
+      if (!canvas || !window.Chart) return;
+
       const records = getAnalyticsRecords();
       const groupBy = document.getElementById('chart-field-select')?.value || 'activityName';
       const chartType = document.getElementById('chart-type-select')?.value || 'bar';
 
       const counts = {};
       records.forEach(r => {
-        const k = extractFieldVal(r, groupBy);
-        counts[k] = (counts[k] || 0) + 1;
+        const key = r[groupBy] || r.answers?.[groupBy] || 'Unknown';
+        counts[key] = (counts[key] || 0) + 1;
       });
 
       const labels = Object.keys(counts);
       const data = Object.values(counts);
-      const palette = ['#007AFF', '#34C759', '#AF52DE', '#FF9500', '#FF3B30', '#5AC8FA', '#5856D6'];
 
       if (appState.chartInstance) {
         appState.chartInstance.destroy();
@@ -1916,22 +1857,18 @@
       appState.chartInstance = new Chart(canvas, {
         type: chartType,
         data: {
-          labels,
+          labels: labels.length ? labels : ['No Data'],
           datasets: [{
-            label: 'Entries Count',
-            data,
-            backgroundColor: labels.map((_, idx) => palette[idx % palette.length]),
-            borderColor: '#007AFF',
-            borderWidth: chartType === 'line' ? 2 : 0,
+            label: 'Submissions',
+            data: data.length ? data : [0],
+            backgroundColor: ['#007AFF', '#34C759', '#FF9500', '#AF52DE', '#FF3B30', '#5AC8FA'],
             borderRadius: 8
           }]
         },
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          plugins: {
-            legend: { display: chartType === 'doughnut', position: 'bottom' }
-          }
+          plugins: { legend: { display: chartType === 'doughnut' } }
         }
       });
     }
@@ -1939,46 +1876,53 @@
     function renderPivotTable() {
       const container = document.getElementById('pivot-table-container');
       if (!container) return;
+
       const records = getAnalyticsRecords();
       const rowKey = document.getElementById('pivot-row-select')?.value || 'promoterName';
       const colKey = document.getElementById('pivot-col-select')?.value || 'activityName';
 
-      if (records.length === 0) {
-        container.innerHTML = `<p class="p-6 text-center text-xs text-gray-400">No data available for pivot analysis.</p>`;
+      const rowSet = new Set();
+      const colSet = new Set();
+      const matrix = {};
+
+      records.forEach(r => {
+        const rv = r[rowKey] || r.answers?.[rowKey] || 'Unknown';
+        const cv = r[colKey] || r.answers?.[colKey] || 'Unknown';
+        rowSet.add(rv);
+        colSet.add(cv);
+        matrix[rv] = matrix[rv] || {};
+        matrix[rv][cv] = (matrix[rv][cv] || 0) + 1;
+      });
+
+      const rows = Array.from(rowSet);
+      const cols = Array.from(colSet);
+
+      if (rows.length === 0) {
+        container.innerHTML = '<p class="p-6 text-center text-xs text-gray-400">No data available for pivot analysis.</p>';
         return;
       }
 
-      const rows = Array.from(new Set(records.map(r => extractFieldVal(r, rowKey))));
-      const cols = Array.from(new Set(records.map(r => extractFieldVal(r, colKey))));
-      const matrix = {};
-
-      rows.forEach(r => {
-        matrix[r] = {};
-        cols.forEach(c => { matrix[r][c] = 0; });
-      });
-
-      records.forEach(rec => {
-        const r = extractFieldVal(rec, rowKey);
-        const c = extractFieldVal(rec, colKey);
-        matrix[r][c] = (matrix[r][c] || 0) + 1;
-      });
-
       container.innerHTML = `
-        <table class="w-full text-left text-xs border-collapse">
-          <thead class="bg-iosBg text-gray-500 uppercase text-[10px]">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-iosBg text-gray-600 font-bold border-b border-gray-200">
             <tr>
-              <th class="py-2.5 px-3 border-b">Row \\ Col</th>
-              ${cols.map(c => `<th class="py-2.5 px-3 border-b text-center">${escapeHtml(c)}</th>`).join('')}
-              <th class="py-2.5 px-3 border-b text-right font-extrabold text-gray-800">Total</th>
+              <th class="py-2.5 px-3">${escapeHtml(rowKey)}</th>
+              ${cols.map(c => `<th class="py-2.5 px-3 text-center">${escapeHtml(c)}</th>`).join('')}
+              <th class="py-2.5 px-3 text-right">Total</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100">
-            ${rows.map(r => {
-              const rowTotal = cols.reduce((acc, c) => acc + (matrix[r][c] || 0), 0);
+            ${rows.map(rv => {
+              let rowTotal = 0;
+              const cells = cols.map(cv => {
+                const count = matrix[rv]?.[cv] || 0;
+                rowTotal += count;
+                return `<td class="py-2 px-3 text-center font-semibold">${count}</td>`;
+              }).join('');
               return `
                 <tr>
-                  <td class="py-2 px-3 font-bold text-gray-800">${escapeHtml(r)}</td>
-                  ${cols.map(c => `<td class="py-2 px-3 text-center text-gray-600">${matrix[r][c] || 0}</td>`).join('')}
+                  <td class="py-2 px-3 font-bold text-gray-800">${escapeHtml(rv)}</td>
+                  ${cells}
                   <td class="py-2 px-3 text-right font-extrabold text-iosBlue">${rowTotal}</td>
                 </tr>
               `;
@@ -1990,72 +1934,60 @@
 
     // ==================== ADMIN TAB D: FORMS & TEAMS ====================
     function renderAdminFormsAndTeams() {
-      const formsListEl = document.getElementById('admin-created-forms-list');
-      const teamFormSelect = document.getElementById('new-team-form-select');
+      const formsList = document.getElementById('admin-created-forms-list');
       const teamsTbody = document.getElementById('admin-teams-tbody');
-      if (!formsListEl || !teamFormSelect || !teamsTbody) return;
+      if (!formsList || !teamsTbody) return;
 
-      const formSearch = (document.getElementById('filter-forms-search')?.value || '').trim().toLowerCase();
-      const formActFilter = document.getElementById('filter-forms-activity')?.value || 'ALL';
+      const fSearch = (document.getElementById('filter-forms-search')?.value || '').trim().toLowerCase();
+      const fAct = document.getElementById('filter-forms-activity')?.value || 'ALL';
 
       const filteredForms = appState.forms.filter(f => {
-        if (formActFilter !== 'ALL' && f.activityName !== formActFilter) return false;
-        if (!formSearch) return true;
-        return f.activityName.toLowerCase().includes(formSearch) ||
-          f.fields.some(fld => fld.label.toLowerCase().includes(formSearch));
+        if (fAct !== 'ALL' && f.activityName !== fAct) return false;
+        if (!fSearch) return true;
+        return f.activityName.toLowerCase().includes(fSearch) ||
+          (f.fields || []).some(fld => fld.label.toLowerCase().includes(fSearch));
       });
 
-      formsListEl.innerHTML = filteredForms.length === 0
-        ? `<p class="text-xs text-gray-400 py-6 text-center">No forms found.</p>`
+      formsList.innerHTML = filteredForms.length === 0
+        ? '<p class="text-xs text-gray-400 text-center py-6">No forms match filter.</p>'
         : filteredForms.map(f => `
-          <div class="p-4 rounded-2xl bg-iosBg/70 border border-gray-200/70 flex items-start justify-between gap-3">
+          <div class="p-4 rounded-2xl bg-iosBg/80 border border-gray-200/70 flex items-start justify-between gap-3">
             <div>
               <h4 class="text-sm font-extrabold text-gray-900">${escapeHtml(f.activityName)}</h4>
-              <p class="text-xs text-gray-500 mt-0.5">${escapeHtml(f.description || 'Field campaign form')}</p>
-              <div class="flex flex-wrap gap-1.5 mt-2">
-                <span class="px-2 py-0.5 rounded bg-white text-[11px] font-bold text-gray-700 border border-gray-200">${f.fields.length} Questions</span>
-              </div>
+              <p class="text-xs text-gray-500 mt-0.5">${escapeHtml(f.description || 'Active field form')} • ${(f.fields || []).length} Questions</p>
             </div>
-            <button onclick="requestProtectedDelete('form', '${f.id}', 'Delete form ${escapeHtml(f.activityName)}?')" class="p-2 rounded-xl bg-white text-iosRed hover:bg-red-50 text-xs">
-              <i class="fa-solid fa-trash"></i>
+            <button onclick="requestProtectedDelete('form', '${f.id}', 'Delete form ${escapeHtml(f.activityName)}?')" class="px-2.5 py-1.5 rounded-xl bg-white text-iosRed text-xs font-bold shadow-sm hover:bg-red-50">
+              Delete
             </button>
           </div>
         `).join('');
 
-      teamFormSelect.innerHTML = appState.forms.length === 0
-        ? `<option value="">Create a form first</option>`
-        : appState.forms.map(f => `<option value="${f.id}">${escapeHtml(f.activityName)}</option>`).join('');
-
-      const teamSearch = (document.getElementById('filter-teams-search')?.value || '').trim().toLowerCase();
-      const teamActFilter = document.getElementById('filter-teams-activity')?.value || 'ALL';
+      const tSearch = (document.getElementById('filter-teams-search')?.value || '').trim().toLowerCase();
+      const tAct = document.getElementById('filter-teams-activity')?.value || 'ALL';
 
       const filteredTeams = appState.teams.filter(t => {
-        const assignedForm = appState.forms.find(f => f.id === t.formId);
-        const actName = assignedForm ? assignedForm.activityName : '';
-        if (teamActFilter !== 'ALL' && actName !== teamActFilter) return false;
-        if (!teamSearch) return true;
-        return t.username.toLowerCase().includes(teamSearch);
+        const form = appState.forms.find(f => f.id === t.formId);
+        const actName = form ? form.activityName : 'Unassigned';
+        if (tAct !== 'ALL' && actName !== tAct) return false;
+        if (!tSearch) return true;
+        return t.username.toLowerCase().includes(tSearch) || actName.toLowerCase().includes(tSearch);
       });
 
-      teamsTbody.innerHTML = filteredTeams.map(t => {
-        const assignedForm = appState.forms.find(f => f.id === t.formId);
-        return `
-          <tr>
-            <td class="py-2.5 px-2 font-bold text-gray-900">${escapeHtml(t.username)}</td>
-            <td class="py-2.5 px-2 font-mono text-gray-600">${escapeHtml(t.password)}</td>
-            <td class="py-2.5 px-2">
-              <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-semibold text-[11px]">
-                ${escapeHtml(assignedForm ? assignedForm.activityName : 'Unassigned')}
-              </span>
-            </td>
-            <td class="py-2.5 px-2 text-right">
-              <button onclick="requestProtectedDelete('team', '${t.id}', 'Remove login ${escapeHtml(t.username)}?')" class="text-iosRed hover:underline font-bold text-xs">
-                Delete
-              </button>
-            </td>
-          </tr>
-        `;
-      }).join('');
+      teamsTbody.innerHTML = filteredTeams.length === 0
+        ? '<tr><td colspan="4" class="py-6 text-center text-xs text-gray-400">No team credentials found.</td></tr>'
+        : filteredTeams.map(t => {
+          const form = appState.forms.find(f => f.id === t.formId);
+          return `
+            <tr>
+              <td class="py-2.5 px-2 font-bold text-gray-900">${escapeHtml(t.username)}</td>
+              <td class="py-2.5 px-2 font-mono text-gray-600">${escapeHtml(t.password)}</td>
+              <td class="py-2.5 px-2 text-iosBlue font-semibold">${escapeHtml(form ? form.activityName : 'N/A')}</td>
+              <td class="py-2.5 px-2 text-right">
+                <button onclick="requestProtectedDelete('team', '${t.id}', 'Remove team ${escapeHtml(t.username)}?')" class="text-iosRed hover:underline font-bold text-xs">Remove</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
     }
 
     async function createTeamCredential() {
@@ -2064,7 +1996,7 @@
       const formId = document.getElementById('new-team-form-select').value;
 
       if (!username || !password || !formId) {
-        showToast('Enter username, password, and select an Activity Form.', 'error');
+        showToast('Please enter username, password, and select an activity.', 'error');
         return;
       }
 
@@ -2073,23 +2005,32 @@
         return;
       }
 
-      appState.teams.push({
+      const newTeam = {
         id: 'team_' + Date.now(),
         username,
         password,
         formId
-      });
+      };
+
+      appState.teams.push(newTeam);
+      await saveAllToLocalDB();
+
+      if (supabaseConnected && supabaseClient && navigator.onLine) {
+        await supabaseClient.from('iin_teams').upsert({
+          id: newTeam.id,
+          username: newTeam.username,
+          password: newTeam.password,
+          form_id: newTeam.formId
+        });
+      }
 
       document.getElementById('new-team-username').value = '';
       document.getElementById('new-team-password').value = '';
-
-      await saveAllToLocalDB();
-      await syncPendingToSupabase();
       renderAdminFormsAndTeams();
-      showToast(`Created login "${username}"`, 'success');
+      showToast(`Team login "${username}" created!`, 'success');
     }
 
-    // ==================== PROTECTED DELETE MODAL (Password: 1234) ====================
+    // ==================== PROTECTED DELETE (PASSWORD: 1234) ====================
     function requestProtectedDelete(type, id, desc) {
       appState.pendingDelete = { type, id };
       document.getElementById('delete-confirm-desc').textContent = desc;
@@ -2109,134 +2050,55 @@
         return;
       }
 
-      if (!appState.pendingDelete) return;
-      const { type, id } = appState.pendingDelete;
+      const pending = appState.pendingDelete;
+      if (!pending) return;
 
-      if (type === 'submission') {
-        appState.submissions = appState.submissions.filter(s => s.id !== id);
-        if (supabaseClient && supabaseConnected && navigator.onLine) {
-          await supabaseClient.from('iin_submissions').delete().eq('id', id);
+      if (pending.type === 'submission') {
+        appState.submissions = appState.submissions.filter(s => s.id !== pending.id);
+        if (supabaseConnected && supabaseClient && navigator.onLine) {
+          await supabaseClient.from('iin_submissions').delete().eq('id', pending.id);
         }
-      } else if (type === 'form') {
-        appState.forms = appState.forms.filter(f => f.id !== id);
-        if (supabaseClient && supabaseConnected && navigator.onLine) {
-          await supabaseClient.from('iin_forms').delete().eq('id', id);
+      } else if (pending.type === 'form') {
+        appState.forms = appState.forms.filter(f => f.id !== pending.id);
+        if (supabaseConnected && supabaseClient && navigator.onLine) {
+          await supabaseClient.from('iin_forms').delete().eq('id', pending.id);
         }
-      } else if (type === 'team') {
-        appState.teams = appState.teams.filter(t => t.id !== id);
-        if (supabaseClient && supabaseConnected && navigator.onLine) {
-          await supabaseClient.from('iin_teams').delete().eq('id', id);
+      } else if (pending.type === 'team') {
+        appState.teams = appState.teams.filter(t => t.id !== pending.id);
+        if (supabaseConnected && supabaseClient && navigator.onLine) {
+          await supabaseClient.from('iin_teams').delete().eq('id', pending.id);
         }
       }
 
       await saveAllToLocalDB();
       closeDeleteModal();
-      populateActivityFilters();
+      populateActivityDropdowns();
       renderAdminDataSection();
       renderAdminFormsAndTeams();
       showToast('Deleted permanently.', 'success');
     }
 
     // ==================== FIELD TEAM PORTAL LOGIC ====================
-    function openFieldPortal() {
-      navigateTo('field');
-      if (appState.activeShift) {
-        const form = appState.forms.find(f => f.id === appState.activeShift.formId);
-        if (form) {
-          enterActiveFieldWorkspace(form);
-          return;
-        }
-      }
-      document.getElementById('field-login-card').classList.remove('hidden');
-      document.getElementById('field-shift-setup-card').classList.add('hidden');
-      document.getElementById('field-workspace').classList.add('hidden');
-    }
+    let tempAttendancePhoto = '';
+    let tempFieldPhotos = {};
 
     function handleFieldTeamLogin() {
-      const user = (document.getElementById('field-login-username').value || '').trim();
-      const pass = (document.getElementById('field-login-password').value || '').trim();
+      const username = (document.getElementById('field-login-username').value || '').trim();
+      const password = (document.getElementById('field-login-password').value || '').trim();
 
       const team = appState.teams.find(
-        t => t.username.toLowerCase() === user.toLowerCase() && t.password === pass
+        t => t.username.toLowerCase() === username.toLowerCase() && t.password === password
       );
 
       if (!team) {
-        showToast('Invalid Team Username or Password.', 'error');
+        showToast('Invalid team username or password.', 'error');
         return;
       }
 
       const form = appState.forms.find(f => f.id === team.formId);
       if (!form) {
-        showToast('No Activity Form assigned to this team yet.', 'error');
+        showToast('No active form assigned to this team. Contact Admin.', 'error');
         return;
-      }
-
-      appState.tempAttendancePhoto = null;
-      appState.tempAttendanceGPS = null;
-
-      document.getElementById('setup-activity-title').textContent = form.activityName;
-      document.getElementById('setup-promoter-name').value = '';
-      document.getElementById('attendance-photo-preview-box').innerHTML = `
-        <i class="fa-solid fa-camera text-2xl text-emerald-600 mb-1"></i>
-        <p class="text-xs font-bold text-emerald-800">Tap to Capture Attendance Selfie</p>
-        <p class="text-[11px] text-gray-500">Auto-stamps GPS Latitude, Longitude & Time</p>
-      `;
-
-      // Render Default Option questions
-      const defaultFields = form.fields.filter(f => f.isDefault);
-      const defaultContainer = document.getElementById('setup-default-questions-container');
-      defaultContainer.innerHTML = defaultFields.map((fld, idx) => `
-        <div>
-          <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${idx + 3}. ${escapeHtml(fld.label)} ${fld.isMandatory ? '*' : ''}</label>
-          ${renderFieldInputHTML(fld, 'default_')}
-        </div>
-      `).join('');
-
-      appState.pendingTeamLogin = { team, form };
-      document.getElementById('field-login-card').classList.add('hidden');
-      document.getElementById('field-shift-setup-card').classList.remove('hidden');
-    }
-
-    async function handleAttendancePhotoUpload(event) {
-      const file = event.target.files[0];
-      if (!file) return;
-
-      showToast('Capturing GPS & stamping photo...', 'info');
-      const gps = await getCurrentGPS();
-      const stamped = await stampGPSWatermarkOnImage(file, gps, 'ATTENDANCE');
-
-      appState.tempAttendancePhoto = stamped;
-      appState.tempAttendanceGPS = gps;
-
-      document.getElementById('attendance-photo-preview-box').innerHTML = `
-        <img src="${stamped}" class="w-28 h-28 object-cover rounded-xl mx-auto border-2 border-emerald-500 shadow" />
-        <p class="text-xs font-bold text-emerald-700 mt-1.5"><i class="fa-solid fa-circle-check"></i> GPS Stamped (${gps.lat.toFixed(4)}, ${gps.lng.toFixed(4)})</p>
-      `;
-    }
-
-    async function completeShiftSetup() {
-      const { team, form } = appState.pendingTeamLogin || {};
-      if (!team || !form) return;
-
-      const promoterName = (document.getElementById('setup-promoter-name').value || '').trim();
-      if (!appState.tempAttendancePhoto) {
-        showToast('Please capture your Attendance Photo first.', 'error');
-        return;
-      }
-      if (!promoterName) {
-        showToast('Please enter Promoter Name.', 'error');
-        return;
-      }
-
-      const defaultAnswers = {};
-      const defaultFields = form.fields.filter(f => f.isDefault);
-      for (const fld of defaultFields) {
-        const val = readFieldInputValue(fld, 'default_');
-        if (fld.isMandatory && (!val || (Array.isArray(val) && val.length === 0))) {
-          showToast(`Please fill "${fld.label}".`, 'error');
-          return;
-        }
-        defaultAnswers[fld.label] = val;
       }
 
       appState.activeShift = {
@@ -2244,178 +2106,244 @@
         teamUsername: team.username,
         formId: form.id,
         activityName: form.activityName,
-        promoterName,
-        attendancePhoto: appState.tempAttendancePhoto,
-        attendanceGPS: appState.tempAttendanceGPS,
-        defaultAnswers,
-        closingPhoto: null,
-        startedAt: new Date().toISOString()
+        promoterName: '',
+        attendancePhoto: '',
+        closingPhoto: '',
+        defaults: {},
+        setupCompleted: false
       };
 
-      await saveAllToLocalDB();
-      enterActiveFieldWorkspace(form);
-      showToast('Shift started! Ready for field entries.', 'success');
+      saveAllToLocalDB();
+      openShiftSetupCard(form);
     }
 
-    function enterActiveFieldWorkspace(form) {
+    function openShiftSetupCard(form) {
+      document.getElementById('field-login-card').classList.add('hidden');
+      document.getElementById('field-workspace').classList.add('hidden');
+      document.getElementById('field-shift-setup-card').classList.remove('hidden');
+
+      document.getElementById('setup-activity-title').textContent = form.activityName;
+      document.getElementById('setup-promoter-name').value = appState.activeShift?.promoterName || '';
+      tempAttendancePhoto = appState.activeShift?.attendancePhoto || '';
+
+      const defaultFields = (form.fields || []).filter(f => f.isDefault);
+      const container = document.getElementById('setup-default-questions-container');
+      container.innerHTML = defaultFields.map(f => `
+        <div>
+          <label class="block text-xs font-bold uppercase text-gray-600 mb-1">${escapeHtml(f.label)} ${f.isMandatory ? '*' : ''}</label>
+          <input type="text" data-default-field="${escapeHtml(f.label)}" value="${escapeHtml(appState.activeShift?.defaults?.[f.label] || '')}" placeholder="Enter ${escapeHtml(f.label)}" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-semibold outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+      `).join('');
+    }
+
+    async function handleAttendancePhotoUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const stamped = await stampGPSWatermarkOnImage(file, 'ATTENDANCE');
+      tempAttendancePhoto = stamped;
+      document.getElementById('attendance-photo-preview-box').innerHTML = `
+        <img src="${stamped}" class="w-24 h-24 rounded-2xl object-cover mx-auto border-2 border-emerald-500 shadow" />
+        <p class="text-xs font-bold text-emerald-700 mt-1.5">Attendance Photo Captured ✓</p>
+      `;
+    }
+
+    async function completeShiftSetup() {
+      const promoterName = (document.getElementById('setup-promoter-name').value || '').trim();
+      if (!tempAttendancePhoto) {
+        showToast('Please capture your GPS Attendance Photo first.', 'error');
+        return;
+      }
+      if (!promoterName) {
+        showToast('Please enter Promoter Name.', 'error');
+        return;
+      }
+
+      const defaults = {};
+      document.querySelectorAll('[data-default-field]').forEach(inp => {
+        defaults[inp.getAttribute('data-default-field')] = inp.value.trim();
+      });
+
+      appState.activeShift.promoterName = promoterName;
+      appState.activeShift.attendancePhoto = tempAttendancePhoto;
+      appState.activeShift.defaults = defaults;
+      appState.activeShift.setupCompleted = true;
+
+      await saveAllToLocalDB();
+      resumeActiveShiftUI();
+      showToast('Shift setup complete! Ready to collect entries.', 'success');
+    }
+
+    function resumeActiveShiftUI() {
+      if (!appState.activeShift) return;
+      const form = appState.forms.find(f => f.id === appState.activeShift.formId);
+      if (!form) return;
+
+      if (!appState.activeShift.setupCompleted) {
+        openShiftSetupCard(form);
+        return;
+      }
+
       document.getElementById('field-login-card').classList.add('hidden');
       document.getElementById('field-shift-setup-card').classList.add('hidden');
       document.getElementById('field-workspace').classList.remove('hidden');
 
-      document.getElementById('workspace-attendance-thumb').src = appState.activeShift.attendancePhoto || '';
-      document.getElementById('workspace-activity-name').textContent = form.activityName;
+      document.getElementById('workspace-attendance-thumb').src = appState.activeShift.attendancePhoto;
+      document.getElementById('workspace-activity-name').textContent = appState.activeShift.activityName;
       document.getElementById('workspace-promoter-name').textContent = appState.activeShift.promoterName;
 
-      // Render non-default questions
-      const repeatFields = form.fields.filter(f => !f.isDefault);
-      const container = document.getElementById('field-dynamic-questions');
-      container.innerHTML = repeatFields.map(fld => `
-        <div>
-          <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">
-            ${escapeHtml(fld.label)} ${fld.isMandatory ? '<span class="text-iosRed">*</span>' : ''}
-          </label>
-          ${renderFieldInputHTML(fld, 'entry_')}
-        </div>
-      `).join('');
-
-      refreshLiveEntryGPS();
-      updateFieldTeamStats();
-      switchFieldTab('fill');
+      renderFieldDynamicForm(form);
+      renderFieldSubmissionsList();
+      renderEveningSummary(form);
     }
 
-    async function refreshLiveEntryGPS() {
-      const badge = document.getElementById('live-entry-gps-badge');
-      const gps = await getCurrentGPS();
-      appState.liveEntryGPS = gps;
-      if (badge) {
-        badge.innerHTML = `<i class="fa-solid fa-location-crosshairs mr-1"></i>GPS Ready: ${gps.lat.toFixed(4)}, ${gps.lng.toFixed(4)}`;
+    function reopenShiftDefaults() {
+      const form = appState.forms.find(f => f.id === appState.activeShift?.formId);
+      if (form) openShiftSetupCard(form);
+    }
+
+    async function logoutFieldTeam() {
+      appState.activeShift = null;
+      tempAttendancePhoto = '';
+      tempFieldPhotos = {};
+      await saveAllToLocalDB();
+      document.getElementById('field-login-username').value = '';
+      document.getElementById('field-login-password').value = '';
+      navigateTo('landing');
+    }
+
+    function switchFieldTab(tab) {
+      ['fill', 'data', 'summary'].forEach(t => {
+        document.getElementById(`field-tab-${t}`)?.classList.add('hidden');
+        const btn = document.getElementById(`field-tab-btn-${t}`);
+        if (btn) btn.className = 'py-2.5 px-2 rounded-xl text-xs font-bold text-gray-500 hover:text-gray-900 transition';
+      });
+      document.getElementById(`field-tab-${tab}`)?.classList.remove('hidden');
+      const activeBtn = document.getElementById(`field-tab-btn-${tab}`);
+      if (activeBtn) activeBtn.className = 'py-2.5 px-2 rounded-xl text-xs font-bold bg-emerald-600 text-white shadow-sm transition';
+
+      if (tab === 'data') renderFieldSubmissionsList();
+      if (tab === 'summary') {
+        const form = appState.forms.find(f => f.id === appState.activeShift?.formId);
+        if (form) renderEveningSummary(form);
       }
     }
 
-    function renderFieldInputHTML(fld, prefix) {
-      const id = `${prefix}${fld.id}`;
-      const isPhoneField = fld.type === 'number' && /phone|mobile|contact|whatsapp|number/i.test(fld.label);
-
-      if (fld.type === 'text') {
-        return `<input type="text" id="${id}" placeholder="Enter ${escapeHtml(fld.label)}" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-medium outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />`;
-      }
-      if (fld.type === 'number') {
-        if (isPhoneField) {
-          return `
-            <input type="tel" inputmode="numeric" maxlength="10" id="${id}" oninput="validateLive10DigitPhone(this)" placeholder="Enter 10-digit mobile number" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-semibold outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
-            <p id="${id}_err" class="hidden text-xs font-bold text-iosRed mt-1"></p>
-          `;
-        }
-        return `<input type="number" id="${id}" placeholder="Enter ${escapeHtml(fld.label)}" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-medium outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />`;
-      }
-      if (fld.type === 'radio') {
-        return `
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            ${(fld.options || []).map(opt => `
-              <label class="flex items-center gap-2.5 p-3 rounded-xl bg-iosBg hover:bg-blue-50/50 cursor-pointer border border-transparent has-[:checked]:border-iosBlue has-[:checked]:bg-blue-50/60 transition">
-                <input type="radio" name="${id}" value="${escapeHtml(opt)}" class="accent-iosBlue w-4 h-4" />
-                <span class="text-sm font-semibold text-gray-800">${escapeHtml(opt)}</span>
-              </label>
-            `).join('')}
-          </div>
-        `;
-      }
-      if (fld.type === 'checkbox') {
-        return `
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            ${(fld.options || []).map(opt => `
-              <label class="flex items-center gap-2.5 p-3 rounded-xl bg-iosBg hover:bg-blue-50/50 cursor-pointer border border-transparent has-[:checked]:border-iosBlue has-[:checked]:bg-blue-50/60 transition">
-                <input type="checkbox" name="${id}" value="${escapeHtml(opt)}" class="accent-iosBlue w-4 h-4 rounded" />
-                <span class="text-sm font-semibold text-gray-800">${escapeHtml(opt)}</span>
-              </label>
-            `).join('')}
-          </div>
-        `;
-      }
-      if (fld.type === 'gps_photo') {
-        return `
-          <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-blue-300 bg-blue-50/40 hover:bg-blue-50 rounded-2xl p-4 transition">
-            <input type="file" accept="image/*" capture="environment" id="${id}" onchange="handleEntryGPSPhoto(event, '${id}')" class="hidden" />
-            <div id="${id}_preview" class="text-center">
-              <i class="fa-solid fa-camera text-xl text-iosBlue mb-1"></i>
-              <p class="text-xs font-bold text-gray-800">Tap to Capture GPS Photo</p>
-              <p class="text-[11px] text-gray-400">Auto-stamps GPS & Timestamp</p>
-            </div>
-          </label>
-        `;
-      }
-      if (fld.type === 'video') {
-        return `<input type="file" accept="video/*" capture="environment" id="${id}" class="w-full text-xs text-gray-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-iosBlue" />`;
-      }
-      return '';
+    function isPhoneField(label) {
+      return /(phone|mobile|contact|whatsapp|number)/i.test(label || '');
     }
 
-    // Strict 10-Digit Mobile Validation (Blocks 9 or 11 digits with "Wrong entry" warning)
-    function validateLive10DigitPhone(inputEl) {
+    function validateStrict10DigitPhone(inputEl) {
       const digitsOnly = inputEl.value.replace(/\D/g, '');
       inputEl.value = digitsOnly;
-      const errEl = document.getElementById(`${inputEl.id}_err`);
-      if (!errEl) return;
+      const errEl = inputEl.parentElement.querySelector('.phone-validation-msg');
+      if (!errEl) return digitsOnly.length === 10;
 
-      if (digitsOnly.length === 0) {
-        errEl.classList.add('hidden');
-        return;
-      }
-
-      if (digitsOnly.length !== 10) {
-        errEl.textContent = `Wrong entry! Only 10 digits allowed (currently ${digitsOnly.length} digits).`;
+      if (digitsOnly.length > 0 && digitsOnly.length !== 10) {
+        errEl.textContent = `Wrong entry! Enter exact 10 digits (currently ${digitsOnly.length}).`;
         errEl.classList.remove('hidden');
+        return false;
       } else {
-        const isDuplicate = appState.submissions.some(sub =>
-          Object.values(sub.answers || {}).some(v => String(v).trim() === digitsOnly)
-        );
-        if (isDuplicate) {
-          errEl.textContent = 'Wrong entry! This 10-digit mobile number is already registered.';
-          errEl.classList.remove('hidden');
-        } else {
-          errEl.classList.add('hidden');
-        }
+        errEl.classList.add('hidden');
+        return true;
       }
     }
 
-    const entryPhotoStore = {};
-    async function handleEntryGPSPhoto(event, inputId) {
-      const file = event.target.files[0];
-      if (!file) return;
-      showToast('Stamping GPS location on photo...', 'info');
-      const gps = appState.liveEntryGPS || await getCurrentGPS();
-      const stamped = await stampGPSWatermarkOnImage(file, gps, 'FIELD PROOF');
-      entryPhotoStore[inputId] = stamped;
+    function renderFieldDynamicForm(form) {
+      const container = document.getElementById('field-dynamic-questions');
+      if (!container) return;
+      tempFieldPhotos = {};
 
-      const preview = document.getElementById(`${inputId}_preview`);
-      if (preview) {
-        preview.innerHTML = `
-          <img src="${stamped}" class="w-24 h-24 object-cover rounded-xl mx-auto border border-iosBlue shadow-sm" />
-          <p class="text-[11px] font-bold text-emerald-700 mt-1"><i class="fa-solid fa-check-circle"></i> GPS Photo Ready</p>
+      const repeatFields = (form.fields || []).filter(f => !f.isDefault);
+      container.innerHTML = repeatFields.map(f => {
+        const reqAttr = f.isMandatory ? 'required' : '';
+        const reqStar = f.isMandatory ? '<span class="text-iosRed">*</span>' : '';
+
+        if (f.type === 'radio') {
+          return `
+            <div>
+              <label class="block text-xs font-bold uppercase text-gray-600 mb-2">${escapeHtml(f.label)} ${reqStar}</label>
+              <div class="grid grid-cols-2 gap-2">
+                ${(f.options || []).map(opt => `
+                  <label class="cursor-pointer flex items-center gap-2 p-3 rounded-xl bg-iosBg hover:bg-emerald-50 border border-transparent has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50 text-xs font-bold">
+                    <input type="radio" name="fld_${f.id}" value="${escapeHtml(opt)}" ${reqAttr} class="accent-emerald-600" />
+                    <span>${escapeHtml(opt)}</span>
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }
+
+        if (f.type === 'checkbox') {
+          return `
+            <div>
+              <label class="block text-xs font-bold uppercase text-gray-600 mb-2">${escapeHtml(f.label)} ${reqStar}</label>
+              <div class="grid grid-cols-2 gap-2">
+                ${(f.options || []).map(opt => `
+                  <label class="cursor-pointer flex items-center gap-2 p-3 rounded-xl bg-iosBg hover:bg-emerald-50 border border-transparent has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50 text-xs font-bold">
+                    <input type="checkbox" name="fld_${f.id}" value="${escapeHtml(opt)}" class="accent-emerald-600" />
+                    <span>${escapeHtml(opt)}</span>
+                  </label>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }
+
+        if (f.type === 'gps_photo') {
+          return `
+            <div>
+              <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqStar}</label>
+              <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-blue-300 bg-blue-50/40 hover:bg-blue-50 rounded-2xl p-4 transition">
+                <input type="file" accept="image/*" capture="environment" onchange="handleDynamicPhotoUpload(event, '${f.id}', '${escapeHtml(f.label)}')" class="hidden" />
+                <div id="photo-preview-${f.id}" class="text-center">
+                  <i class="fa-solid fa-camera text-xl text-iosBlue mb-1"></i>
+                  <p class="text-xs font-bold text-gray-700">Tap to Capture GPS Photo</p>
+                </div>
+              </label>
+            </div>
+          `;
+        }
+
+        if (f.type === 'video') {
+          return `
+            <div>
+              <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqStar}</label>
+              <input type="file" accept="video/*" capture="environment" id="input_${f.id}" ${reqAttr} class="w-full text-xs bg-iosBg p-3 rounded-2xl" />
+            </div>
+          `;
+        }
+
+        const isPhone = f.type === 'number' && isPhoneField(f.label);
+        return `
+          <div>
+            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqStar}</label>
+            <input
+              type="${f.type === 'number' ? 'tel' : 'text'}"
+              id="input_${f.id}"
+              ${isPhone ? 'inputmode="numeric" maxlength="10" oninput="validateStrict10DigitPhone(this)"' : ''}
+              placeholder="Enter ${escapeHtml(f.label)}"
+              ${reqAttr}
+              class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-semibold outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition"
+            />
+            ${isPhone ? '<p class="phone-validation-msg hidden text-[11px] font-bold text-iosRed mt-1"></p>' : ''}
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function handleDynamicPhotoUpload(event, fieldId, label) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const stamped = await stampGPSWatermarkOnImage(file, label);
+      tempFieldPhotos[label] = stamped;
+      const box = document.getElementById(`photo-preview-${fieldId}`);
+      if (box) {
+        box.innerHTML = `
+          <img src="${stamped}" class="w-24 h-24 rounded-xl object-cover mx-auto border border-blue-400 shadow" />
+          <p class="text-[11px] font-bold text-iosBlue mt-1">GPS Photo Attached ✓</p>
         `;
       }
-    }
-
-    function readFieldInputValue(fld, prefix) {
-      const id = `${prefix}${fld.id}`;
-      if (fld.type === 'text' || fld.type === 'number') {
-        return (document.getElementById(id)?.value || '').trim();
-      }
-      if (fld.type === 'radio') {
-        const checked = document.querySelector(`input[name="${id}"]:checked`);
-        return checked ? checked.value : '';
-      }
-      if (fld.type === 'checkbox') {
-        return Array.from(document.querySelectorAll(`input[name="${id}"]:checked`)).map(c => c.value);
-      }
-      if (fld.type === 'gps_photo') {
-        return entryPhotoStore[id] || '';
-      }
-      if (fld.type === 'video') {
-        const f = document.getElementById(id)?.files?.[0];
-        return f ? `Video: ${f.name}` : '';
-      }
-      return '';
     }
 
     async function submitFieldEntry(event) {
@@ -2425,45 +2353,58 @@
       const form = appState.forms.find(f => f.id === appState.activeShift.formId);
       if (!form) return;
 
-      const answers = { ...(appState.activeShift.defaultAnswers || {}) };
-      const photos = {};
-      if (appState.activeShift.attendancePhoto) {
-        photos['Attendance Photo'] = appState.activeShift.attendancePhoto;
-      }
+      const answers = { ...(appState.activeShift.defaults || {}) };
+      const photos = {
+        'Attendance Photo': appState.activeShift.attendancePhoto,
+        ...tempFieldPhotos
+      };
 
-      const repeatFields = form.fields.filter(f => !f.isDefault);
-      for (const fld of repeatFields) {
-        const val = readFieldInputValue(fld, 'entry_');
-        const isPhoneField = fld.type === 'number' && /phone|mobile|contact|whatsapp|number/i.test(fld.label);
+      const repeatFields = (form.fields || []).filter(f => !f.isDefault);
 
-        if (fld.isMandatory && (!val || (Array.isArray(val) && val.length === 0))) {
-          showToast(`Please complete required field: "${fld.label}"`, 'error');
-          return;
-        }
-
-        if (isPhoneField && val) {
-          if (!/^\d{10}$/.test(val)) {
-            showToast(`Wrong entry! "${fld.label}" must be exactly 10 digits.`, 'error');
+      for (const f of repeatFields) {
+        if (f.type === 'radio') {
+          const checked = document.querySelector(`input[name="fld_${f.id}"]:checked`);
+          if (f.isMandatory && !checked) {
+            showToast(`Please select ${f.label}.`, 'error');
             return;
           }
-          const isDuplicate = appState.submissions.some(sub =>
-            Object.values(sub.answers || {}).some(existing => String(existing).trim() === val)
-          );
-          if (isDuplicate) {
-            showToast(`Wrong entry! Mobile number ${val} already exists.`, 'error');
+          answers[f.label] = checked ? checked.value : '';
+        } else if (f.type === 'checkbox') {
+          const checked = Array.from(document.querySelectorAll(`input[name="fld_${f.id}"]:checked`)).map(c => c.value);
+          if (f.isMandatory && checked.length === 0) {
+            showToast(`Please select at least one option for ${f.label}.`, 'error');
             return;
           }
-        }
-
-        if (fld.type === 'gps_photo') {
-          if (val) photos[fld.label] = val;
+          answers[f.label] = checked;
+        } else if (f.type === 'gps_photo') {
+          if (f.isMandatory && !tempFieldPhotos[f.label]) {
+            showToast(`Please capture ${f.label}.`, 'error');
+            return;
+          }
+        } else if (f.type === 'video') {
+          const inp = document.getElementById(`input_${f.id}`);
+          answers[f.label] = inp?.files?.[0] ? inp.files[0].name : '';
         } else {
-          answers[fld.label] = val;
+          const inp = document.getElementById(`input_${f.id}`);
+          const val = (inp?.value || '').trim();
+          if (f.type === 'number' && isPhoneField(f.label)) {
+            if (val.length !== 10) {
+              showToast('Wrong entry! Please enter a valid 10-digit mobile number.', 'error');
+              inp?.focus();
+              return;
+            }
+            const isDuplicate = appState.submissions.some(s => String(s.answers?.[f.label] || '').trim() === val);
+            if (isDuplicate) {
+              showToast('Duplicate mobile number! This number is already recorded.', 'error');
+              inp?.focus();
+              return;
+            }
+          }
+          answers[f.label] = val;
         }
       }
 
-      const gps = appState.liveEntryGPS || await getCurrentGPS();
-      const newSubmission = {
+      const submission = {
         id: 'sub_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         formId: form.id,
         activityName: form.activityName,
@@ -2471,157 +2412,132 @@
         promoterName: appState.activeShift.promoterName,
         answers,
         photos,
-        gps,
+        gps: appState.liveGPS,
         submittedAt: new Date().toISOString(),
         syncStatus: 'pending'
       };
 
-      appState.submissions.unshift(newSubmission);
+      appState.submissions.unshift(submission);
       await saveAllToLocalDB();
       await syncPendingToSupabase();
 
-      // Clear entry form inputs
       document.getElementById('field-entry-form').reset();
-      repeatFields.forEach(fld => {
-        const id = `entry_${fld.id}`;
-        delete entryPhotoStore[id];
-        const errEl = document.getElementById(`${id}_err`);
-        if (errEl) errEl.classList.add('hidden');
-        const prev = document.getElementById(`${id}_preview`);
-        if (prev) {
-          prev.innerHTML = `
-            <i class="fa-solid fa-camera text-xl text-iosBlue mb-1"></i>
-            <p class="text-xs font-bold text-gray-800">Tap to Capture GPS Photo</p>
-            <p class="text-[11px] text-gray-400">Auto-stamps GPS & Timestamp</p>
-          `;
-        }
-      });
-
-      refreshLiveEntryGPS();
-      updateFieldTeamStats();
-      showToast('Entry saved & synced!', 'success');
+      renderFieldDynamicForm(form);
+      renderFieldSubmissionsList();
+      renderEveningSummary(form);
+      showToast('Entry submitted & saved!', 'success');
     }
 
-    function switchFieldTab(tab) {
-      ['fill', 'data', 'summary'].forEach(t => {
-        const panel = document.getElementById(`field-tab-${t}`);
-        const btn = document.getElementById(`field-tab-btn-${t}`);
-        if (t === tab) {
-          panel.classList.remove('hidden');
-          btn.className = 'py-2.5 px-2 rounded-xl text-xs font-bold bg-emerald-600 text-white shadow-sm transition';
-        } else {
-          panel.classList.add('hidden');
-          btn.className = 'py-2.5 px-2 rounded-xl text-xs font-bold text-gray-500 hover:text-gray-900 transition';
-        }
-      });
-      updateFieldTeamStats();
-    }
-
-    function updateFieldTeamStats() {
+    function renderFieldSubmissionsList() {
       if (!appState.activeShift) return;
-      const myEntries = appState.submissions.filter(
-        s => s.teamUsername === appState.activeShift.teamUsername && s.formId === appState.activeShift.formId
+      const mySubs = appState.submissions.filter(s => s.teamUsername === appState.activeShift.teamUsername);
+      document.getElementById('field-my-count-badge').textContent = mySubs.length;
+      document.getElementById('field-data-total-pill').textContent = `${mySubs.length} Entries`;
+      document.getElementById('field-data-promoter-label').textContent = appState.activeShift.promoterName;
+
+      const listEl = document.getElementById('field-submissions-list');
+      if (!listEl) return;
+
+      if (mySubs.length === 0) {
+        listEl.innerHTML = '<p class="p-8 text-center text-xs text-gray-400">No entries submitted yet today.</p>';
+        return;
+      }
+
+      listEl.innerHTML = `
+        <div class="divide-y divide-gray-100">
+          ${mySubs.map((s, idx) => {
+            const summaryPreview = Object.entries(s.answers || {})
+              .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : v}`)
+              .join(' • ');
+            return `
+              <div class="p-4 flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs font-extrabold text-gray-900">#${mySubs.length - idx}</span>
+                    <span class="text-[11px] text-gray-400">${new Date(s.submittedAt).toLocaleTimeString()}</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${s.syncStatus === 'synced' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">
+                      ${s.syncStatus === 'synced' ? 'Synced' : 'Saved Locally'}
+                    </span>
+                  </div>
+                  <p class="text-xs text-gray-700 truncate mt-1">${escapeHtml(summaryPreview)}</p>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function renderEveningSummary(form) {
+      if (!appState.activeShift || !form) return;
+      const mySubs = appState.submissions.filter(
+        s => s.teamUsername === appState.activeShift.teamUsername && s.formId === form.id
       );
 
-      document.getElementById('field-my-count-badge').textContent = myEntries.length;
-      document.getElementById('field-data-promoter-label').textContent = appState.activeShift.promoterName;
-      document.getElementById('field-data-total-pill').textContent = `${myEntries.length} Entries`;
+      document.getElementById('evening-report-date').textContent = new Date().toLocaleDateString();
+      document.getElementById('evening-report-activity').textContent = form.activityName;
+      document.getElementById('evening-total-count').textContent = mySubs.length;
 
-      // Render My Data Table
-      const listEl = document.getElementById('field-submissions-list');
-      if (myEntries.length === 0) {
-        listEl.innerHTML = `<p class="p-8 text-center text-xs text-gray-400">No entries submitted yet in this shift.</p>`;
-      } else {
-        listEl.innerHTML = `
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-iosBg text-gray-500 uppercase text-[10px]">
-                <tr>
-                  <th class="py-2.5 px-3">#</th>
-                  <th class="py-2.5 px-3">Time</th>
-                  <th class="py-2.5 px-3">Details</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-100">
-                ${myEntries.map((e, i) => `
-                  <tr>
-                    <td class="py-2.5 px-3 font-bold text-gray-400">${myEntries.length - i}</td>
-                    <td class="py-2.5 px-3 whitespace-nowrap text-gray-600">${new Date(e.submittedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
-                    <td class="py-2.5 px-3 text-gray-800 font-medium">${escapeHtml(Object.values(e.answers || {}).filter(Boolean).join(' • '))}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        `;
-      }
-
-      // Render Evening Report Summary
-      document.getElementById('evening-report-date').textContent = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
-      document.getElementById('evening-report-activity').textContent = appState.activeShift.activityName;
-      document.getElementById('evening-total-count').textContent = myEntries.length;
-
-      const form = appState.forms.find(f => f.id === appState.activeShift.formId);
-      const summaryFields = form ? form.fields.filter(f => f.isSummary) : [];
-      const summaryContainer = document.getElementById('evening-summary-cards');
+      const summaryFields = (form.fields || []).filter(f => f.isSummary);
+      const container = document.getElementById('evening-summary-cards');
+      if (!container) return;
 
       if (summaryFields.length === 0) {
-        summaryContainer.innerHTML = '';
-      } else {
-        summaryContainer.innerHTML = summaryFields.map(sf => {
-          const counts = {};
-          (sf.options || []).forEach(opt => { counts[opt] = 0; });
-          myEntries.forEach(entry => {
-            const val = entry.answers ? entry.answers[sf.label] : '';
-            if (Array.isArray(val)) {
-              val.forEach(v => { counts[v] = (counts[v] || 0) + 1; });
-            } else if (val) {
-              counts[val] = (counts[val] || 0) + 1;
-            }
-          });
-
-          return `
-            <div class="bg-white rounded-[22px] p-4 shadow-ios border border-gray-100">
-              <h4 class="text-xs font-extrabold uppercase tracking-wider text-gray-500 mb-3">${escapeHtml(sf.label)} Breakdown</h4>
-              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                ${Object.entries(counts).map(([opt, cnt]) => `
-                  <div class="p-3 rounded-2xl bg-iosBg text-center">
-                    <div class="text-xl font-black text-gray-900">${cnt}</div>
-                    <div class="text-xs font-semibold text-gray-500 mt-0.5">${escapeHtml(opt)}</div>
-                  </div>
-                `).join('')}
-              </div>
-            </div>
-          `;
-        }).join('');
+        container.innerHTML = '';
+        return;
       }
+
+      container.innerHTML = summaryFields.map(f => {
+        const counts = {};
+        (f.options || []).forEach(o => counts[o] = 0);
+        mySubs.forEach(s => {
+          const val = s.answers?.[f.label];
+          if (Array.isArray(val)) {
+            val.forEach(v => counts[v] = (counts[v] || 0) + 1);
+          } else if (val) {
+            counts[val] = (counts[val] || 0) + 1;
+          }
+        });
+
+        return `
+          <div class="bg-white rounded-[22px] p-4 shadow-ios">
+            <h4 class="text-xs font-extrabold uppercase text-gray-500 mb-3">${escapeHtml(f.label)} Breakdown</h4>
+            <div class="grid grid-cols-3 gap-2">
+              ${Object.entries(counts).map(([opt, cnt]) => `
+                <div class="bg-iosBg rounded-xl p-3 text-center">
+                  <div class="text-lg font-black text-gray-900">${cnt}</div>
+                  <div class="text-[11px] font-semibold text-gray-500 truncate">${escapeHtml(opt)}</div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }).join('');
     }
 
     function copyEveningReportText() {
       if (!appState.activeShift) return;
-      const myEntries = appState.submissions.filter(
-        s => s.teamUsername === appState.activeShift.teamUsername && s.formId === appState.activeShift.formId
-      );
       const form = appState.forms.find(f => f.id === appState.activeShift.formId);
-      const summaryFields = form ? form.fields.filter(f => f.isSummary) : [];
+      const mySubs = appState.submissions.filter(
+        s => s.teamUsername === appState.activeShift.teamUsername && s.formId === form?.id
+      );
 
       let lines = [
         `*INSIGHT INDIA NETWORK — EVENING REPORT*`,
-        `Date: ${new Date().toLocaleDateString('en-IN')}`,
         `Activity: ${appState.activeShift.activityName}`,
         `Promoter: ${appState.activeShift.promoterName}`,
-        `Total Entries: ${myEntries.length}`
+        `Date: ${new Date().toLocaleDateString()}`,
+        `Total Entries: *${mySubs.length}*`
       ];
 
-      summaryFields.forEach(sf => {
+      (form?.fields || []).filter(f => f.isSummary).forEach(f => {
         const counts = {};
-        (sf.options || []).forEach(opt => { counts[opt] = 0; });
-        myEntries.forEach(entry => {
-          const val = entry.answers ? entry.answers[sf.label] : '';
-          if (val) counts[val] = (counts[val] || 0) + 1;
+        mySubs.forEach(s => {
+          const v = s.answers?.[f.label];
+          if (v) counts[v] = (counts[v] || 0) + 1;
         });
-        lines.push(`\n*${sf.label}:*`);
-        Object.entries(counts).forEach(([k, v]) => lines.push(`- ${k}: ${v}`));
+        lines.push(`\n*${f.label}:*`);
+        Object.entries(counts).forEach(([k, c]) => lines.push(`• ${k}: ${c}`));
       });
 
       const text = lines.join('\n');
@@ -2635,64 +2551,46 @@
     }
 
     async function handleClosingPhotoUpload(event) {
-      const file = event.target.files[0];
+      const file = event.target.files?.[0];
       if (!file || !appState.activeShift) return;
-      showToast('Capturing GPS closing photo...', 'info');
-      const gps = await getCurrentGPS();
-      const stamped = await stampGPSWatermarkOnImage(file, gps, 'SHIFT CLOSING');
-
+      const stamped = await stampGPSWatermarkOnImage(file, 'CLOSING');
       appState.activeShift.closingPhoto = stamped;
       await saveAllToLocalDB();
 
-      document.getElementById('closing-photo-badge').textContent = 'Captured';
+      document.getElementById('closing-photo-badge').textContent = 'Captured ✓';
       document.getElementById('closing-photo-badge').className = 'px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold';
       document.getElementById('closing-photo-preview-box').innerHTML = `
-        <img src="${stamped}" class="w-28 h-28 object-cover rounded-xl mx-auto border-2 border-orange-500 shadow" />
-        <p class="text-xs font-bold text-emerald-700 mt-1.5"><i class="fa-solid fa-circle-check"></i> Closing Photo GPS Stamped</p>
+        <img src="${stamped}" class="w-24 h-24 rounded-2xl object-cover mx-auto border-2 border-orange-500 shadow" />
+        <p class="text-xs font-bold text-orange-800 mt-1.5">Shift Closing Photo Saved ✓</p>
       `;
-      showToast('Shift closing photo saved!', 'success');
+      showToast('Closing photo captured with GPS!', 'success');
     }
 
-    function reopenShiftDefaults() {
-      if (!appState.activeShift) return;
-      const form = appState.forms.find(f => f.id === appState.activeShift.formId);
-      if (!form) return;
-      appState.pendingTeamLogin = {
-        team: { id: appState.activeShift.teamId, username: appState.activeShift.teamUsername },
-        form
-      };
-      appState.tempAttendancePhoto = appState.activeShift.attendancePhoto;
-      appState.tempAttendanceGPS = appState.activeShift.attendanceGPS;
-      document.getElementById('setup-promoter-name').value = appState.activeShift.promoterName;
-      document.getElementById('field-workspace').classList.add('hidden');
-      document.getElementById('field-shift-setup-card').classList.remove('hidden');
+    // ==================== GPS & WATERMARK HELPERS ====================
+    function startLiveGPSTracker() {
+      const badge = document.getElementById('live-entry-gps-badge');
+      if (!navigator.geolocation) {
+        if (badge) badge.textContent = 'GPS unavailable on device';
+        return;
+      }
+      navigator.geolocation.watchPosition(
+        pos => {
+          appState.liveGPS = {
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude
+          };
+          if (badge) {
+            badge.innerHTML = `<i class="fa-solid fa-location-dot mr-1 text-emerald-600"></i>GPS Locked: ${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}`;
+          }
+        },
+        () => {
+          if (badge) badge.textContent = 'GPS permission pending';
+        },
+        { enableHighAccuracy: true, maximumAge: 15000 }
+      );
     }
 
-    async function logoutFieldTeam() {
-      appState.activeShift = null;
-      await saveAllToLocalDB();
-      document.getElementById('field-workspace').classList.add('hidden');
-      document.getElementById('field-shift-setup-card').classList.add('hidden');
-      document.getElementById('field-login-card').classList.remove('hidden');
-      showToast('Logged out of Field Portal', 'info');
-    }
-
-    // ==================== GPS & IMAGE WATERMARK HELPERS ====================
-    function getCurrentGPS() {
-      return new Promise(resolve => {
-        if (!navigator.geolocation) {
-          resolve({ lat: 17.3850, lng: 78.4867 });
-          return;
-        }
-        navigator.geolocation.getCurrentPosition(
-          pos => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-          () => resolve({ lat: 17.3850, lng: 78.4867 }),
-          { enableHighAccuracy: true, timeout: 5000 }
-        );
-      });
-    }
-
-    function stampGPSWatermarkOnImage(file, gps, tag) {
+    function stampGPSWatermarkOnImage(file, tagLabel) {
       return new Promise(resolve => {
         const reader = new FileReader();
         reader.onload = e => {
@@ -2701,25 +2599,26 @@
             const canvas = document.createElement('canvas');
             const maxW = 900;
             const scale = Math.min(1, maxW / img.width);
-            canvas.width = Math.round(img.width * scale);
-            canvas.height = Math.round(img.height * scale);
+            canvas.width = img.width * scale;
+            canvas.height = img.height * scale;
 
             const ctx = canvas.getContext('2d');
             ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
-            const barH = 54;
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+            const barH = Math.max(48, canvas.height * 0.11);
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.68)';
             ctx.fillRect(0, canvas.height - barH, canvas.width, barH);
 
             ctx.fillStyle = '#FFFFFF';
-            ctx.font = 'bold 14px Inter, sans-serif';
-            const stampLine1 = `INSIGHT INDIA NETWORK • ${tag} • ${new Date().toLocaleString('en-IN')}`;
-            const stampLine2 = `GPS: ${Number(gps.lat).toFixed(5)}, ${Number(gps.lng).toFixed(5)}`;
-            ctx.fillText(stampLine1, 14, canvas.height - 30);
-            ctx.fillStyle = '#34D399';
-            ctx.fillText(stampLine2, 14, canvas.height - 10);
+            ctx.font = `bold ${Math.max(13, Math.round(barH * 0.32))}px Inter, sans-serif`;
+            const gpsTxt = appState.liveGPS
+              ? `GPS: ${appState.liveGPS.lat.toFixed(5)}, ${appState.liveGPS.lng.toFixed(5)}`
+              : 'GPS: Captured';
+            const timeTxt = `${tagLabel} • ${new Date().toLocaleString()}`;
+            ctx.fillText(timeTxt, 14, canvas.height - barH * 0.56);
+            ctx.fillText(gpsTxt, 14, canvas.height - barH * 0.18);
 
-            resolve(canvas.toDataURL('image/jpeg', 0.82));
+            resolve(canvas.toDataURL('image/jpeg', 0.8));
           };
           img.src = e.target.result;
         };
@@ -2727,33 +2626,33 @@
       });
     }
 
-    // ==================== DEMO SEED & UI UTILITIES ====================
+    // ==================== DEMO DATA & UTILITIES ====================
     async function seedDemoDataIfEmpty() {
-      if (appState.forms.length === 0) {
-        const demoFormId = 'form_demo_hyd';
-        appState.forms.push({
-          id: demoFormId,
-          activityName: 'Hyderabad Mall Activation',
-          description: 'Consumer Engagement & Lead Capture',
-          fields: [
-            { id: 'f1', label: 'Mall / Location Name', type: 'text', options: [], isMandatory: true, isSummary: false, isDefault: true },
-            { id: 'f2', label: 'Customer Name', type: 'text', options: [], isMandatory: true, isSummary: false, isDefault: false },
-            { id: 'f3', label: 'Mobile Number', type: 'number', options: [], isMandatory: true, isSummary: false, isDefault: false },
-            { id: 'f4', label: 'Lead Interest', type: 'radio', options: ['Hot', 'Warm', 'Cold'], isMandatory: true, isSummary: true, isDefault: false },
-            { id: 'f5', label: 'Customer / Booth Photo', type: 'gps_photo', options: [], isMandatory: false, isSummary: false, isDefault: false }
-          ],
-          createdAt: new Date().toISOString()
-        });
+      if (appState.forms.length > 0) return;
 
-        appState.teams.push({
-          id: 'team_demo_1',
-          username: 'team1',
-          password: '1234',
-          formId: demoFormId
-        });
+      const demoForm = {
+        id: 'form_demo_1',
+        activityName: 'Hyderabad Mall Activation',
+        description: 'Weekend Consumer Lead Drive',
+        createdAt: new Date().toISOString(),
+        fields: [
+          { id: 'f1', label: 'Mall / Location Name', type: 'text', options: [], isMandatory: true, isSummary: false, isDefault: true },
+          { id: 'f2', label: 'Customer Name', type: 'text', options: [], isMandatory: true, isSummary: false, isDefault: false },
+          { id: 'f3', label: 'Customer Mobile Number', type: 'number', options: [], isMandatory: true, isSummary: false, isDefault: false },
+          { id: 'f4', label: 'Lead Status', type: 'radio', options: ['Hot', 'Warm', 'Cold'], isMandatory: true, isSummary: true, isDefault: false }
+        ]
+      };
 
-        await saveAllToLocalDB();
-      }
+      const demoTeam = {
+        id: 'team_demo_1',
+        username: 'team1',
+        password: '1234',
+        formId: 'form_demo_1'
+      };
+
+      appState.forms.push(demoForm);
+      appState.teams.push(demoTeam);
+      await saveAllToLocalDB();
     }
 
     function escapeHtml(str) {
@@ -2768,20 +2667,23 @@
     function showToast(message, type = 'info') {
       const container = document.getElementById('toast-container');
       if (!container) return;
+
       const colors = {
         success: 'bg-gray-900 text-white border-emerald-500',
-        error: 'bg-iosRed text-white border-red-700',
-        warning: 'bg-amber-600 text-white border-amber-700',
-        info: 'bg-gray-900 text-white border-iosBlue'
+        error: 'bg-red-600 text-white border-red-400',
+        warning: 'bg-amber-600 text-white border-amber-400',
+        info: 'bg-gray-900 text-white border-blue-400'
       };
-      const el = document.createElement('div');
-      el.className = `px-4 py-3 rounded-2xl shadow-xl border-l-4 text-xs sm:text-sm font-semibold fade-in pointer-events-auto ${colors[type] || colors.info}`;
-      el.textContent = message;
-      container.appendChild(el);
+
+      const toast = document.createElement('div');
+      toast.className = `px-4 py-3 rounded-2xl shadow-xl border text-xs sm:text-sm font-semibold text-center fade-in ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
       setTimeout(() => {
-        el.style.opacity = '0';
-        el.style.transition = 'opacity 0.25s ease';
-        setTimeout(() => el.remove(), 250);
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => toast.remove(), 260);
       }, 3200);
     }
   </script>
