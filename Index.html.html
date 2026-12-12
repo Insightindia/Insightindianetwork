@@ -1457,37 +1457,6 @@ CREATE POLICY "Allow public all iin_submissions" ON iin_submissions FOR ALL USIN
       }
     }
 
-    async function autoSyncPendingRecords() {
-      if (!isDeviceOnline()) return;
-      let syncedAny = false;
-      appState.submissions.forEach(sub => {
-        if (sub.syncStatus === 'pending') {
-          sub.syncStatus = 'synced';
-          sub.syncedAt = new Date().toISOString();
-          syncedAny = true;
-        }
-      });
-      if (syncedAny) {
-        await persistToLocalDB();
-        showToast('All offline records synced to Insight India database!', 'success');
-        if (!document.getElementById('view-admin').classList.contains('hidden')) {
-          renderAdminDataSection();
-        }
-        if (!document.getElementById('view-field').classList.contains('hidden')) {
-          renderFieldTeamSubmissions();
-        }
-      }
-    }
-
-    function manualSyncNow() {
-      if (!isDeviceOnline()) {
-        showToast('No internet connection. Records are safely stored on device.', 'warning');
-      } else {
-        autoSyncPendingRecords();
-        showToast('Database is up to date.', 'success');
-      }
-    }
-
     // ==================== NAVIGATION ====================
     function navigateTo(view) {
       ['landing', 'admin', 'field'].forEach(v => {
@@ -3156,6 +3125,17 @@ CREATE POLICY "Allow public all iin_submissions" ON iin_submissions FOR ALL USIN
               photos.push({
                 label: fld.label,
                 dataUrl: val.dataUrl,
+                gpsText: `${val.gps.lat.toFixed(5)}, ${val.gps.lng.toFixed(5)}`
+              });
+              answers[fld.id] = 'Photo Captured';
+            } else {
+              answers[fld.id] = '';
+            }
+          } else {
+            answers[fld.id] = val;
+          }
+        }
+
         // Check for 10-digit mobile rule & duplicate contact/number entries within the same activity
         const contactOrNumberFields = appState.activeForm.fields.filter(
           f => f.type === 'number' || /phone|mobile|contact|number|whatsapp|cell/i.test(f.label)
