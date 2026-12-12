@@ -1116,15 +1116,23 @@
       }
 
       try {
-        supabaseClient = window.supabase.createClient(url, key, {
-          auth: { persistSession: false, autoRefreshToken: false },
-          global: {
+        const isPublishableKey = key.startsWith('sb_publishable_');
+        const clientOptions = {
+          auth: { persistSession: false, autoRefreshToken: false }
+        };
+
+        // Only attach custom Bearer header for legacy JWT anon keys (eyJ...)
+        // New sb_publishable_ keys manage headers automatically via the Supabase SDK
+        if (!isPublishableKey) {
+          clientOptions.global = {
             headers: {
               apikey: key,
               Authorization: `Bearer ${key}`
             }
-          }
-        });
+          };
+        }
+
+        supabaseClient = window.supabase.createClient(url, key, clientOptions);
 
         const { error } = await supabaseClient.from('iin_forms').select('id').limit(1);
         if (error) {
