@@ -235,7 +235,7 @@
         </div>
       </div>
 
-      <!-- Right: Offline / Sync Engine Pill & Simulator -->
+      <!-- Right: Offline / Sync Engine Pill, Refresh & Theme -->
       <div class="flex items-center gap-2">
         <!-- Offline Sync Queue Counter -->
         <button onclick="manualSyncNow()" id="sync-status-pill" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 transition active:scale-95">
@@ -277,7 +277,7 @@
         </div>
       </div>
 
-      <!-- 2 MAIN BOXES AS REQUESTED -->
+      <!-- 2 MAIN BOXES -->
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
         <!-- BOX 1: ADMIN PANEL (Username: Admin, Password: 8121) -->
         <div onclick="openAdminPanel()" class="group cursor-pointer bg-white rounded-[24px] p-6 sm:p-8 shadow-ios hover:shadow-xl border border-gray-100 active:scale-[0.98] transition-all duration-200 flex flex-col justify-between relative overflow-hidden">
@@ -532,37 +532,41 @@
         </div>
 
         <!-- -----------------------------------------------------------------------
-             ADMIN TAB B: DATA (TABLE WISE LIKE FIELD PORTAL + EXPORTS)
+             ADMIN TAB B: DATA (ACTIVITY + MULTI-TEAM + DATE FILTER + EXPORTS)
         ------------------------------------------------------------------------ -->
         <div id="admin-tab-data" class="hidden fade-in space-y-6">
           <!-- Top Filter & Export Action Bar -->
           <div class="bg-white rounded-[22px] p-4 sm:p-5 shadow-ios space-y-4">
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              <!-- Activity Name Wise Filter -->
+              <!-- 1. Activity Name Wise Filter -->
               <div>
-                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">Filter by Activity</label>
-                <select id="admin-data-activity-filter" onchange="handleAdminDataSearchInput()" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue">
+                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">1. Filter by Activity</label>
+                <select id="admin-data-activity-filter" onchange="onAdminDataActivityChange()" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue">
                   <option value="ALL">All Activities</option>
                 </select>
               </div>
 
-              <!-- Team Wise Filter -->
-              <div>
-                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">Filter by Team</label>
-                <select id="admin-data-team-filter" onchange="handleAdminDataSearchInput()" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue">
-                  <option value="ALL">All Teams</option>
-                </select>
+              <!-- 2. Multi-Team Wise Filter (Filtered by Selected Activity) -->
+              <div class="relative">
+                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">2. Select Teams (Multi-Select)</label>
+                <button type="button" id="admin-multi-team-btn" onclick="toggleAdminMultiTeamDropdown(event)" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue flex items-center justify-between gap-2">
+                  <span id="admin-multi-team-label" class="truncate">All Teams</span>
+                  <i class="fa-solid fa-chevron-down text-xs text-gray-400 shrink-0"></i>
+                </button>
+                <div id="admin-multi-team-dropdown" onclick="event.stopPropagation()" class="hidden absolute left-0 right-0 mt-1.5 bg-white rounded-2xl shadow-xl border border-gray-200 z-30 p-2 max-h-60 overflow-y-auto space-y-1">
+                  <!-- Populated dynamically with teams created for selected Activity -->
+                </div>
               </div>
 
-              <!-- Date Wise Filter (From Date) -->
+              <!-- 3. Date Wise Filter (From Date) -->
               <div>
-                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">From Date</label>
+                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">3. From Date</label>
                 <input type="date" id="admin-data-from-date" onchange="handleAdminDataSearchInput()" class="w-full px-3.5 py-2 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue" />
               </div>
 
-              <!-- Date Wise Filter (To Date) -->
+              <!-- 4. Date Wise Filter (To Date) -->
               <div>
-                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">To Date</label>
+                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">4. To Date</label>
                 <div class="flex items-center gap-1.5">
                   <input type="date" id="admin-data-to-date" onchange="handleAdminDataSearchInput()" class="w-full px-3.5 py-2 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue" />
                   <button type="button" onclick="clearAdminDateFilters()" title="Clear Dates" class="px-2.5 py-2 rounded-xl bg-iosBg hover:bg-gray-200 text-gray-500 text-xs font-bold transition">
@@ -601,12 +605,12 @@
             </div>
           </div>
 
-          <!-- ON-GROUND SUBMISSIONS DATA TABLE (TABLE-WISE LIKE FIELD PORTAL) -->
+          <!-- ON-GROUND SUBMISSIONS DATA TABLE -->
           <div class="bg-white rounded-[22px] p-5 shadow-ios">
             <div class="flex items-center justify-between mb-4">
               <div>
                 <h3 class="text-base font-bold text-gray-900">On-Ground Collected Records</h3>
-                <p class="text-xs text-gray-500">Structured table view with inline Edit & Delete</p>
+                <p class="text-xs text-gray-500">Click any field photo to preview • Attendance photos are included in PPT export</p>
               </div>
               <span id="admin-records-badge" class="px-3 py-1 rounded-full bg-blue-50 text-iosBlue text-xs font-bold">0 Records</span>
             </div>
@@ -1017,6 +1021,32 @@
   </div>
 
   <!-- =========================================================================
+       MODAL: PHOTO LIGHTBOX PREVIEW (CLICK TO OPEN PHOTO)
+  ========================================================================== -->
+  <div id="photo-preview-modal" onclick="closePhotoPreviewModal()" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div onclick="event.stopPropagation()" class="bg-white rounded-[26px] w-full max-w-xl shadow-2xl overflow-hidden fade-in">
+      <div class="px-5 py-3.5 border-b border-gray-100 flex items-center justify-between">
+        <div>
+          <h3 id="photo-preview-title" class="text-sm font-extrabold text-gray-900">Field Photo</h3>
+          <p id="photo-preview-subtitle" class="text-[11px] text-gray-500"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <a id="photo-preview-download" href="#" download="InsightIndia_Photo.jpg" class="px-3 py-1.5 rounded-xl bg-iosBlue text-white text-xs font-bold flex items-center gap-1.5 hover:bg-blue-600 transition">
+            <i class="fa-solid fa-download"></i>
+            <span>Download</span>
+          </a>
+          <button onclick="closePhotoPreviewModal()" class="w-8 h-8 rounded-full bg-iosBg text-gray-600 flex items-center justify-center hover:bg-gray-200">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+      </div>
+      <div class="p-4 bg-black flex items-center justify-center max-h-[75vh]">
+        <img id="photo-preview-img" src="" alt="Preview" class="max-h-[70vh] w-auto rounded-xl object-contain" />
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
        JAVASCRIPT: OFFLINE-FIRST ENGINE, SUPABASE SYNC, GPS, ANALYTICS & EXPORTS
   ========================================================================== -->
   <script>
@@ -1043,6 +1073,7 @@
       teams: [],
       submissions: [],
       builderFields: [],
+      selectedDataTeams: [],
       activeShift: null,
       adminLoggedIn: false,
       editingRecordId: null,
@@ -1066,6 +1097,13 @@
       if (appState.activeShift) {
         resumeActiveShiftUI();
       }
+
+      document.addEventListener('click', () => {
+        const dd = document.getElementById('admin-multi-team-dropdown');
+        if (dd && !dd.classList.contains('hidden')) {
+          dd.classList.add('hidden');
+        }
+      });
 
       window.addEventListener('online', async () => {
         updateNetworkStatusUI();
@@ -1136,7 +1174,7 @@
         url = url.replace(/\/+$/, '');
       }
 
-      // Verify that the URL project ref matches the JWT anon key project ref (prevents "unregistered API key")
+      // Verify that the URL project ref matches the JWT anon key project ref
       const urlMatch = url.match(/^https:\/\/([a-z0-9-]+)\.supabase\.co$/i);
       const jwtRef = decodeJwtProjectRef(key);
       if (urlMatch && jwtRef && urlMatch[1] !== jwtRef) {
@@ -1160,8 +1198,6 @@
           auth: { persistSession: false, autoRefreshToken: false }
         };
 
-        // Only attach custom Bearer header for legacy JWT anon keys (eyJ...)
-        // New sb_publishable_ keys manage headers automatically via the Supabase SDK
         if (!isPublishableKey) {
           clientOptions.global = {
             headers: {
@@ -1178,8 +1214,8 @@
           console.error('Supabase connection error:', error);
           supabaseConnected = false;
           supabaseErrorReason = error.message || 'Table/Key error';
-          if (/unregistered/i.test(supabaseErrorReason)) {
-            showToast('Unregistered API Key: Copy the "anon public" (eyJ...) or "Publishable" key from Project Settings → API Keys.', 'error');
+          if (/unregistered|invalid api key/i.test(supabaseErrorReason)) {
+            showToast('Invalid API Key: Copy the "anon public" (eyJ...) or "Publishable" key from Project Settings → API Keys.', 'error');
           } else {
             showToast(`Supabase Error: ${supabaseErrorReason}`, 'error');
           }
@@ -1670,6 +1706,91 @@
     }
 
     // ==================== ADMIN FORMS & TEAMS (TAB D) ====================
+    function getTeamsForSelectedActivity(actFilter) {
+      if (!actFilter || actFilter === 'ALL') {
+        return Array.from(new Set(appState.teams.map(t => t.username)));
+      }
+      const matchingFormIds = new Set(
+        appState.forms.filter(f => f.activityName === actFilter).map(f => f.id)
+      );
+      return Array.from(new Set(
+        appState.teams.filter(t => matchingFormIds.has(t.formId)).map(t => t.username)
+      ));
+    }
+
+    function renderAdminMultiTeamOptions() {
+      const dropdown = document.getElementById('admin-multi-team-dropdown');
+      const labelEl = document.getElementById('admin-multi-team-label');
+      if (!dropdown || !labelEl) return;
+
+      const actFilter = document.getElementById('admin-data-activity-filter')?.value || 'ALL';
+      const availableTeams = getTeamsForSelectedActivity(actFilter);
+
+      // Keep only selected teams that still belong to the selected activity
+      appState.selectedDataTeams = appState.selectedDataTeams.filter(t => availableTeams.includes(t));
+
+      if (appState.selectedDataTeams.length === 0) {
+        labelEl.textContent = availableTeams.length > 0 ? `All Teams (${availableTeams.length})` : 'No Teams Found';
+      } else if (appState.selectedDataTeams.length === 1) {
+        labelEl.textContent = appState.selectedDataTeams[0];
+      } else {
+        labelEl.textContent = `${appState.selectedDataTeams.length} Teams Selected`;
+      }
+
+      if (availableTeams.length === 0) {
+        dropdown.innerHTML = `<p class="text-xs text-gray-400 text-center py-3">No teams created for this activity</p>`;
+        return;
+      }
+
+      const allChecked = appState.selectedDataTeams.length === 0;
+      dropdown.innerHTML = `
+        <label class="cursor-pointer flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-blue-50 text-xs font-bold text-iosBlue border-b border-gray-100">
+          <input type="checkbox" ${allChecked ? 'checked' : ''} onchange="selectAllAdminDataTeams()" class="accent-iosBlue w-4 h-4 rounded" />
+          <span>All Teams (${availableTeams.length})</span>
+        </label>
+        ${availableTeams.map(tName => {
+          const isChecked = appState.selectedDataTeams.includes(tName);
+          return `
+            <label class="cursor-pointer flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-iosBg text-xs font-semibold text-gray-800">
+              <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="toggleAdminDataTeamSelection('${escapeHtml(tName)}')" class="accent-iosBlue w-4 h-4 rounded" />
+              <span class="truncate">${escapeHtml(tName)}</span>
+            </label>
+          `;
+        }).join('')}
+      `;
+    }
+
+    function toggleAdminMultiTeamDropdown(event) {
+      if (event) event.stopPropagation();
+      const dropdown = document.getElementById('admin-multi-team-dropdown');
+      if (dropdown) {
+        dropdown.classList.toggle('hidden');
+      }
+    }
+
+    function selectAllAdminDataTeams() {
+      appState.selectedDataTeams = [];
+      renderAdminMultiTeamOptions();
+      renderAdminDataSection();
+    }
+
+    function toggleAdminDataTeamSelection(teamUsername) {
+      const idx = appState.selectedDataTeams.indexOf(teamUsername);
+      if (idx >= 0) {
+        appState.selectedDataTeams.splice(idx, 1);
+      } else {
+        appState.selectedDataTeams.push(teamUsername);
+      }
+      renderAdminMultiTeamOptions();
+      renderAdminDataSection();
+    }
+
+    function onAdminDataActivityChange() {
+      appState.selectedDataTeams = [];
+      renderAdminMultiTeamOptions();
+      handleAdminDataSearchInput();
+    }
+
     function populateActivityDropdowns() {
       const activityNames = Array.from(new Set(appState.forms.map(f => f.activityName)));
       const filterIds = [
@@ -1688,17 +1809,7 @@
         if (activityNames.includes(prev)) el.value = prev;
       });
 
-      const teamFilterEl = document.getElementById('admin-data-team-filter');
-      if (teamFilterEl) {
-        const prevTeam = teamFilterEl.value;
-        const allTeams = Array.from(new Set([
-          ...appState.teams.map(t => t.username),
-          ...appState.submissions.map(s => s.teamUsername).filter(Boolean)
-        ]));
-        teamFilterEl.innerHTML = `<option value="ALL">All Teams</option>` +
-          allTeams.map(tName => `<option value="${escapeHtml(tName)}">${escapeHtml(tName)}</option>`).join('');
-        if (allTeams.includes(prevTeam)) teamFilterEl.value = prevTeam;
-      }
+      renderAdminMultiTeamOptions();
 
       const teamFormSelect = document.getElementById('new-team-form-select');
       if (teamFormSelect) {
@@ -1797,6 +1908,7 @@
       document.getElementById('new-team-password').value = '';
       await saveAllToLocalDB();
       await syncPendingToSupabase();
+      renderAdminMultiTeamOptions();
       renderAdminFormsAndTeams();
       showToast(`Team login "${username}" created!`, 'success');
     }
@@ -1869,7 +1981,7 @@
 
     function getFilteredAdminSubmissions() {
       const actFilter = document.getElementById('admin-data-activity-filter')?.value || 'ALL';
-      const teamFilter = document.getElementById('admin-data-team-filter')?.value || 'ALL';
+      const selectedTeams = appState.selectedDataTeams || [];
       const fromDate = document.getElementById('admin-data-from-date')?.value || '';
       const toDate = document.getElementById('admin-data-to-date')?.value || '';
       const query = (document.getElementById('admin-data-search')?.value || '').trim().toLowerCase();
@@ -1878,8 +1990,9 @@
         const matchAct = actFilter === 'ALL' || sub.activityName === actFilter;
         if (!matchAct) return false;
 
-        const matchTeam = teamFilter === 'ALL' || (sub.teamUsername || '') === teamFilter;
-        if (!matchTeam) return false;
+        if (selectedTeams.length > 0 && !selectedTeams.includes(sub.teamUsername || '')) {
+          return false;
+        }
 
         if (fromDate || toDate) {
           const subDate = getLocalDateYYYYMMDD(sub.submittedAt);
@@ -1959,6 +2072,27 @@
       renderAdminDataSection();
     }
 
+    function openPhotoPreviewModal(src, title = 'Field Photo', subtitle = '') {
+      if (!src) return;
+      const modal = document.getElementById('photo-preview-modal');
+      const img = document.getElementById('photo-preview-img');
+      const titleEl = document.getElementById('photo-preview-title');
+      const subEl = document.getElementById('photo-preview-subtitle');
+      const dlEl = document.getElementById('photo-preview-download');
+
+      img.src = src;
+      titleEl.textContent = title;
+      subEl.textContent = subtitle;
+      dlEl.href = src;
+      dlEl.download = `${title.replace(/[^a-zA-Z0-9_-]/g, '_') || 'Field_Photo'}.jpg`;
+      modal.classList.remove('hidden');
+    }
+
+    function closePhotoPreviewModal() {
+      document.getElementById('photo-preview-modal').classList.add('hidden');
+      document.getElementById('photo-preview-img').src = '';
+    }
+
     function renderAdminDataSection() {
       const container = document.getElementById('admin-data-table-container');
       const badge = document.getElementById('admin-records-badge');
@@ -1991,11 +2125,15 @@
           </thead>
           <tbody class="divide-y divide-gray-100">
             ${rows.map((r, i) => {
-              const photoList = Object.values(r.photos || {}).filter(Boolean);
+              // Exclude Attendance Photo from Data Sheet table (Attendance Photo stays in PPT export)
+              const fieldPhotoEntries = Object.entries(r.photos || {}).filter(
+                ([label, src]) => src && !/attendance/i.test(label)
+              );
+              const dateText = new Date(r.submittedAt).toLocaleString();
               return `
                 <tr class="hover:bg-blue-50/40 transition">
                   <td class="py-3 px-3 font-bold text-gray-500">${i + 1}</td>
-                  <td class="py-3 px-3 whitespace-nowrap text-gray-600">${new Date(r.submittedAt).toLocaleString()}</td>
+                  <td class="py-3 px-3 whitespace-nowrap text-gray-600">${dateText}</td>
                   <td class="py-3 px-3 font-bold text-iosBlue whitespace-nowrap">${escapeHtml(r.activityName)}</td>
                   <td class="py-3 px-3 whitespace-nowrap">
                     <div class="font-bold text-gray-900">${escapeHtml(r.promoterName)}</div>
@@ -2007,9 +2145,13 @@
                     return `<td class="py-3 px-3 text-gray-800 font-medium">${escapeHtml(String(disp))}</td>`;
                   }).join('')}
                   <td class="py-3 px-3">
-                    <div class="flex items-center gap-1">
-                      ${photoList.length > 0
-                        ? photoList.slice(0, 3).map(src => `<img src="${src}" class="w-9 h-9 rounded-lg object-cover border border-gray-200" />`).join('')
+                    <div class="flex items-center gap-1.5">
+                      ${fieldPhotoEntries.length > 0
+                        ? fieldPhotoEntries.map(([label, src]) => `
+                            <button type="button" onclick="openPhotoPreviewModal('${src}', '${escapeHtml(label)}', '${escapeHtml(r.promoterName)} • ${escapeHtml(dateText)}')" title="Click to open ${escapeHtml(label)}" class="group relative rounded-lg overflow-hidden border border-gray-200 hover:border-iosBlue focus:outline-none">
+                              <img src="${src}" class="w-10 h-10 object-cover group-hover:scale-110 transition-transform" />
+                            </button>
+                          `).join('')
                         : '<span class="text-gray-400">-</span>'}
                     </div>
                   </td>
@@ -2086,12 +2228,16 @@
     }
 
     function getExportFileTag() {
-      const teamFilter = document.getElementById('admin-data-team-filter')?.value || 'ALL';
+      const selectedTeams = appState.selectedDataTeams || [];
       const fromDate = document.getElementById('admin-data-from-date')?.value || '';
       const toDate = document.getElementById('admin-data-to-date')?.value || '';
 
       const parts = [];
-      if (teamFilter !== 'ALL') parts.push(teamFilter);
+      if (selectedTeams.length === 1) {
+        parts.push(selectedTeams[0]);
+      } else if (selectedTeams.length > 1) {
+        parts.push(`${selectedTeams.length}_Teams`);
+      }
       if (fromDate && toDate) {
         parts.push(fromDate === toDate ? fromDate : `${fromDate}_to_${toDate}`);
       } else if (fromDate) {
@@ -2136,10 +2282,21 @@
     async function exportToPPTWith4Photos() {
       const rows = getFilteredAdminSubmissions();
       const photos = [];
+      const seenAttendanceSet = new Set();
+
+      // Include Attendance Photos once per team/shift + all Field Photos in PPT export
       rows.forEach(r => {
-        Object.values(r.photos || {}).forEach(src => {
+        Object.entries(r.photos || {}).forEach(([label, src]) => {
           if (src && typeof src === 'string' && src.startsWith('data:image')) {
-            photos.push(src);
+            if (/attendance/i.test(label)) {
+              const shiftKey = `${r.teamUsername}_${getLocalDateYYYYMMDD(r.submittedAt)}_${src.slice(-40)}`;
+              if (!seenAttendanceSet.has(shiftKey)) {
+                seenAttendanceSet.add(shiftKey);
+                photos.push(src);
+              }
+            } else {
+              photos.push(src);
+            }
           }
         });
       });
