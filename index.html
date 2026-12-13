@@ -537,33 +537,58 @@
         <div id="admin-tab-data" class="hidden fade-in space-y-6">
           <!-- Top Filter & Export Action Bar -->
           <div class="bg-white rounded-[22px] p-4 sm:p-5 shadow-ios space-y-4">
-            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div class="flex flex-col sm:flex-row gap-3 flex-1">
-                <!-- Activity Name Wise Filter -->
-                <div class="sm:w-64">
-                  <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">Filter by Activity Name</label>
-                  <select id="admin-data-activity-filter" onchange="handleAdminDataSearchInput()" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue">
-                    <option value="ALL">All Activities</option>
-                  </select>
-                </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <!-- Activity Name Wise Filter -->
+              <div>
+                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">Filter by Activity</label>
+                <select id="admin-data-activity-filter" onchange="handleAdminDataSearchInput()" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue">
+                  <option value="ALL">All Activities</option>
+                </select>
+              </div>
 
-                <!-- Search Option with Live Matching Suggestions -->
-                <div class="flex-1 relative">
-                  <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">Search Records</label>
-                  <div class="relative">
-                    <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
-                    <input type="text" id="admin-data-search" autocomplete="off" onfocus="handleAdminDataSearchInput()" oninput="handleAdminDataSearchInput()" placeholder="Search promoter, team, answers, GPS coordinates..." class="w-full pl-9 pr-9 py-2.5 rounded-xl bg-iosBg text-sm outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
-                    <button type="button" id="admin-search-clear-btn" onclick="clearAdminDataSearch()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 text-xs">
-                      <i class="fa-solid fa-circle-xmark"></i>
-                    </button>
-                  </div>
-                  <!-- Live Suggestions Dropdown from Present Data -->
-                  <div id="admin-search-suggestions" class="hidden absolute left-0 right-0 mt-1.5 bg-white rounded-2xl shadow-xl border border-gray-200 z-30 max-h-56 overflow-y-auto divide-y divide-gray-100"></div>
+              <!-- Team Wise Filter -->
+              <div>
+                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">Filter by Team</label>
+                <select id="admin-data-team-filter" onchange="handleAdminDataSearchInput()" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue">
+                  <option value="ALL">All Teams</option>
+                </select>
+              </div>
+
+              <!-- Date Wise Filter (From Date) -->
+              <div>
+                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">From Date</label>
+                <input type="date" id="admin-data-from-date" onchange="handleAdminDataSearchInput()" class="w-full px-3.5 py-2 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue" />
+              </div>
+
+              <!-- Date Wise Filter (To Date) -->
+              <div>
+                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">To Date</label>
+                <div class="flex items-center gap-1.5">
+                  <input type="date" id="admin-data-to-date" onchange="handleAdminDataSearchInput()" class="w-full px-3.5 py-2 rounded-xl bg-iosBg text-sm font-semibold text-gray-800 outline-none focus:ring-2 focus:ring-iosBlue" />
+                  <button type="button" onclick="clearAdminDateFilters()" title="Clear Dates" class="px-2.5 py-2 rounded-xl bg-iosBg hover:bg-gray-200 text-gray-500 text-xs font-bold transition">
+                    <i class="fa-solid fa-xmark"></i>
+                  </button>
                 </div>
+              </div>
+            </div>
+
+            <div class="flex flex-col md:flex-row md:items-end justify-between gap-3 pt-1">
+              <!-- Search Option with Live Matching Suggestions -->
+              <div class="flex-1 relative">
+                <label class="block text-[11px] font-bold uppercase text-gray-400 mb-1">Search Records</label>
+                <div class="relative">
+                  <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400 text-sm"></i>
+                  <input type="text" id="admin-data-search" autocomplete="off" onfocus="handleAdminDataSearchInput()" oninput="handleAdminDataSearchInput()" placeholder="Search promoter, team, answers, GPS coordinates..." class="w-full pl-9 pr-9 py-2.5 rounded-xl bg-iosBg text-sm outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
+                  <button type="button" id="admin-search-clear-btn" onclick="clearAdminDataSearch()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 text-xs">
+                    <i class="fa-solid fa-circle-xmark"></i>
+                  </button>
+                </div>
+                <!-- Live Suggestions Dropdown from Present Data -->
+                <div id="admin-search-suggestions" class="hidden absolute left-0 right-0 mt-1.5 bg-white rounded-2xl shadow-xl border border-gray-200 z-30 max-h-56 overflow-y-auto divide-y divide-gray-100"></div>
               </div>
 
               <!-- Export Buttons: Excel & PPT with 4 GPS Photos -->
-              <div class="flex items-end gap-2.5 pt-2 md:pt-5">
+              <div class="flex items-center gap-2.5">
                 <button onclick="exportToExcel()" class="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm active:scale-95 transition">
                   <i class="fa-solid fa-file-excel"></i>
                   <span>Download Excel</span>
@@ -997,8 +1022,8 @@
   <script>
     // ==================== SUPABASE CLOUD CONFIG ====================
     // Paste your Supabase Project URL & Anon Public Key below for automatic cloud sync across all field devices
-    const DEFAULT_SUPABASE_URL = 'https://pwqwajcduigbnndnebla.supabase.co/rest/v1/';
-    const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_b545k0jyXZKLTvWgeHerNg__ebCXyy8';
+    const DEFAULT_SUPABASE_URL = 'sb_secret_Hl-dGZ0gaPk4-hWyLDH3OA_bRhEYrto';
+    const DEFAULT_SUPABASE_ANON_KEY = 'https://pwqwajcduigbnndnebla.supabase.co/rest/v1/';
 
     let supabaseClient = null;
     let supabaseConnected = false;
@@ -1663,6 +1688,18 @@
         if (activityNames.includes(prev)) el.value = prev;
       });
 
+      const teamFilterEl = document.getElementById('admin-data-team-filter');
+      if (teamFilterEl) {
+        const prevTeam = teamFilterEl.value;
+        const allTeams = Array.from(new Set([
+          ...appState.teams.map(t => t.username),
+          ...appState.submissions.map(s => s.teamUsername).filter(Boolean)
+        ]));
+        teamFilterEl.innerHTML = `<option value="ALL">All Teams</option>` +
+          allTeams.map(tName => `<option value="${escapeHtml(tName)}">${escapeHtml(tName)}</option>`).join('');
+        if (allTeams.includes(prevTeam)) teamFilterEl.value = prevTeam;
+      }
+
       const teamFormSelect = document.getElementById('new-team-form-select');
       if (teamFormSelect) {
         teamFormSelect.innerHTML = appState.forms.map(f =>
@@ -1812,13 +1849,44 @@
     }
 
     // ==================== ADMIN DATA TABLE, SEARCH & EDIT (TAB B) ====================
+    function getLocalDateYYYYMMDD(isoStr) {
+      if (!isoStr) return '';
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return '';
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+
+    function clearAdminDateFilters() {
+      const fromEl = document.getElementById('admin-data-from-date');
+      const toEl = document.getElementById('admin-data-to-date');
+      if (fromEl) fromEl.value = '';
+      if (toEl) toEl.value = '';
+      renderAdminDataSection();
+    }
+
     function getFilteredAdminSubmissions() {
       const actFilter = document.getElementById('admin-data-activity-filter')?.value || 'ALL';
+      const teamFilter = document.getElementById('admin-data-team-filter')?.value || 'ALL';
+      const fromDate = document.getElementById('admin-data-from-date')?.value || '';
+      const toDate = document.getElementById('admin-data-to-date')?.value || '';
       const query = (document.getElementById('admin-data-search')?.value || '').trim().toLowerCase();
 
       return appState.submissions.filter(sub => {
         const matchAct = actFilter === 'ALL' || sub.activityName === actFilter;
         if (!matchAct) return false;
+
+        const matchTeam = teamFilter === 'ALL' || (sub.teamUsername || '') === teamFilter;
+        if (!matchTeam) return false;
+
+        if (fromDate || toDate) {
+          const subDate = getLocalDateYYYYMMDD(sub.submittedAt);
+          if (fromDate && subDate < fromDate) return false;
+          if (toDate && subDate > toDate) return false;
+        }
+
         if (!query) return true;
 
         const hay = [
@@ -1998,28 +2066,48 @@
       rec.promoterName = (document.getElementById('edit-promoter-input').value || '').trim() || rec.promoterName;
       document.querySelectorAll('.edit-answer-input').forEach(inp => {
         const key = inp.getAttribute('data-edit-key');
-        rec.answers[key] = inp.value;
+        if (key) {
+          rec.answers[key] = inp.value.trim();
+        }
       });
-      rec.syncStatus = 'pending';
 
+      rec.syncStatus = 'pending';
       await saveAllToLocalDB();
       await syncPendingToSupabase();
       closeEditModal();
       renderAdminDataSection();
-      showToast('Record updated!', 'success');
+      showToast('Record updated successfully!', 'success');
     }
 
-    // ==================== EXPORTS: EXCEL & PPT (4 PHOTOS PER SLIDE) ====================
     function toSentenceCase(str) {
-      const s = String(str || '').trim();
+      const s = String(str ?? '').trim();
       if (!s) return '';
       return s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+    }
+
+    function getExportFileTag() {
+      const teamFilter = document.getElementById('admin-data-team-filter')?.value || 'ALL';
+      const fromDate = document.getElementById('admin-data-from-date')?.value || '';
+      const toDate = document.getElementById('admin-data-to-date')?.value || '';
+
+      const parts = [];
+      if (teamFilter !== 'ALL') parts.push(teamFilter);
+      if (fromDate && toDate) {
+        parts.push(fromDate === toDate ? fromDate : `${fromDate}_to_${toDate}`);
+      } else if (fromDate) {
+        parts.push(`from_${fromDate}`);
+      } else if (toDate) {
+        parts.push(`to_${toDate}`);
+      } else {
+        parts.push(new Date().toISOString().slice(0, 10));
+      }
+      return parts.join('_').replace(/[^a-zA-Z0-9_-]/g, '_');
     }
 
     function exportToExcel() {
       const rows = getFilteredAdminSubmissions();
       if (rows.length === 0) {
-        showToast('No records available to export.', 'warning');
+        showToast('No records available for selected Team / Date filter.', 'warning');
         return;
       }
 
@@ -2041,7 +2129,7 @@
       const ws = XLSX.utils.json_to_sheet(sheetData);
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Field_Data');
-      XLSX.writeFile(wb, `InsightIndia_Report_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      XLSX.writeFile(wb, `InsightIndia_Report_${getExportFileTag()}.xlsx`);
       showToast('Excel report downloaded!', 'success');
     }
 
@@ -2057,7 +2145,7 @@
       });
 
       if (photos.length === 0) {
-        showToast('No GPS photos found in filtered records to build PPT.', 'warning');
+        showToast('No GPS photos found for selected Team / Date filter.', 'warning');
         return;
       }
 
@@ -2087,7 +2175,7 @@
         });
       }
 
-      await pptx.writeFile({ fileName: `InsightIndia_Photos_${new Date().toISOString().slice(0, 10)}.pptx` });
+      await pptx.writeFile({ fileName: `InsightIndia_Photos_${getExportFileTag()}.pptx` });
       showToast('PowerPoint (4 photos/slide) downloaded!', 'success');
     }
 
