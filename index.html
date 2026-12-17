@@ -56,6 +56,13 @@
   <!-- Supabase JS Client (Latest v2 supporting both anon JWT & sb_publishable keys) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
 
+  <!-- Tesseract.js OCR Engine for Paper Photo -> Automatic Data Sheet Upload -->
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+  <!-- Leaflet.js Interactive Map for Admin Route Planner -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
   <style>
     body {
       background-color: #F2F2F7;
@@ -373,11 +380,8 @@
                 <span>i</span><span class="iin-gradient-n">n</span><span>sight&nbsp;india</span>
               </div>
               <span class="iin-brand-subtext text-[10px] sm:text-[11.5px] mt-0.5">NETWORK</span>
-            </div>
-          </div>
-
-          <!-- iOS Segmented Control Tabs (A, B, C, D) -->
-          <div class="bg-iosBg p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-4 gap-1 w-full sm:w-auto min-w-[340px]">
+          <!-- iOS Segmented Control Tabs (A, B, C, D, E) -->
+          <div class="bg-iosBg p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-5 gap-1 w-full sm:w-auto min-w-[340px]">
             <button onclick="switchAdminTab('create')" id="admin-tab-btn-create" class="admin-tab-btn py-2 px-3 rounded-xl text-xs sm:text-sm font-bold bg-white text-gray-900 shadow-sm transition">
               A. Form Create
             </button>
@@ -389,6 +393,9 @@
             </button>
             <button onclick="switchAdminTab('forms')" id="admin-tab-btn-forms" class="admin-tab-btn py-2 px-3 rounded-xl text-xs sm:text-sm font-semibold text-gray-500 hover:text-gray-900 transition">
               D. Forms & Teams
+            </button>
+            <button onclick="switchAdminTab('route')" id="admin-tab-btn-route" class="admin-tab-btn py-2 px-3 rounded-xl text-xs sm:text-sm font-semibold text-gray-500 hover:text-gray-900 transition">
+              E. Route Plan
             </button>
           </div>
         </div>
@@ -765,6 +772,106 @@
             </div>
           </div>
         </div>
+
+        <!-- -----------------------------------------------------------------------
+             ADMIN TAB E: ROUTE PLAN (EXCEL UPLOAD -> MAP -> SELECT NEARBY -> EXPORT)
+        ------------------------------------------------------------------------ -->
+        <div id="admin-tab-route" class="hidden fade-in space-y-5">
+          <!-- Top Upload & Controls Card -->
+          <div class="bg-white rounded-[22px] p-5 shadow-ios space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
+              <div>
+                <h3 class="text-base font-bold text-gray-900 flex items-center gap-2">
+                  <i class="fa-solid fa-route text-iosBlue"></i>
+                  <span>Route Planner (Excel to Map)</span>
+                </h3>
+                <p class="text-xs text-gray-500">Upload raw Excel locations, pick column(s), enter starting point, select nearby pins on map, and export updated Excel</p>
+              </div>
+              <button onclick="exportRoutePlanExcel()" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-sm active:scale-95 transition">
+                <i class="fa-solid fa-file-excel"></i>
+                <span>Download Route Excel</span>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+              <!-- 1. Upload Excel -->
+              <div class="md:col-span-4">
+                <label class="block text-[11px] font-bold uppercase text-gray-500 mb-1">1. Upload Raw Excel File (.xlsx / .csv)</label>
+                <input type="file" id="route-excel-input" accept=".xlsx,.xls,.csv" onchange="handleRouteExcelUpload(event)" class="w-full text-xs text-gray-700 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-iosBlue hover:file:bg-blue-100 bg-iosBg rounded-xl p-1.5 cursor-pointer" />
+              </div>
+
+              <!-- 2. Starting Point -->
+              <div class="md:col-span-5">
+                <label class="block text-[11px] font-bold uppercase text-gray-500 mb-1">2. Starting Point (Area / Landmark / City)</label>
+                <input type="text" id="route-start-point" placeholder="e.g., Madhapur, Hyderabad" value="Hyderabad" class="w-full px-3.5 py-2.5 rounded-xl bg-iosBg text-sm font-semibold outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
+              </div>
+
+              <!-- 3. Load Map Button -->
+              <div class="md:col-span-3">
+                <button onclick="plotRouteLocationsOnMap()" id="route-plot-btn" class="w-full py-2.5 px-4 rounded-xl bg-iosBlue hover:bg-blue-600 text-white font-bold text-sm shadow-iosFloat flex items-center justify-center gap-2 active:scale-95 transition">
+                  <i class="fa-solid fa-map-location-dot"></i>
+                  <span>Plot on Map</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Excel Column Checkboxes -->
+            <div id="route-columns-box" class="hidden pt-2 border-t border-gray-100">
+              <p class="text-[11px] font-bold uppercase text-gray-500 mb-2">Select Excel Column(s) to Use as Location Name (Checkbox)</p>
+              <div id="route-column-checkboxes" class="flex flex-wrap gap-2"></div>
+            </div>
+
+            <!-- Geocoding Progress -->
+            <div id="route-progress-box" class="hidden bg-blue-50 rounded-2xl p-3 flex items-center justify-between text-xs font-bold text-iosBlue">
+              <span id="route-progress-text"><i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Finding coordinates on map...</span>
+              <span id="route-progress-count">0 / 0</span>
+            </div>
+          </div>
+
+          <!-- Map + Nearby Locations Split View -->
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <!-- Interactive Leaflet Map -->
+            <div id="route-map-wrapper" class="lg:col-span-7 bg-white rounded-[22px] p-3 shadow-ios transition-all duration-200">
+              <div class="flex flex-wrap items-center justify-between gap-2 px-1 pb-2.5">
+                <div id="route-total-distance-badge" class="hidden items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 text-iosBlue text-xs font-extrabold">
+                  <i class="fa-solid fa-road"></i>
+                  <span id="route-total-distance-text">Road Distance: 0 km</span>
+                </div>
+                <button type="button" onclick="toggleRouteSidePanel()" id="route-panel-toggle-btn" class="ml-auto px-3 py-1.5 rounded-xl bg-iosBg hover:bg-gray-200 text-xs font-bold text-gray-800 flex items-center gap-1.5 transition">
+                  <i class="fa-solid fa-bars-staggered"></i>
+                  <span id="route-panel-toggle-text">Hide Locations Panel</span>
+                </button>
+              </div>
+              <div id="route-map-container" class="w-full h-[520px] rounded-2xl z-10 overflow-hidden bg-iosBg"></div>
+              <div class="flex flex-wrap items-center justify-between gap-2 px-2 pt-3 text-[11px] font-semibold text-gray-500">
+                <div class="flex items-center gap-3">
+                  <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-emerald-500 inline-block"></span>Starting Point</span>
+                  <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-iosBlue inline-block"></span>Selected Stop</span>
+                  <span class="flex items-center gap-1"><span class="w-3 h-3 rounded-full bg-gray-400 inline-block"></span>Unselected</span>
+                </div>
+                <span>Click any map pin to select/unselect stop</span>
+              </div>
+            </div>
+
+            <!-- Nearby Locations Selection List -->
+            <div id="route-side-panel" class="lg:col-span-5 bg-white rounded-[22px] p-4 shadow-ios flex flex-col max-h-[600px]">
+              <div class="flex items-center justify-between pb-3 mb-3 border-b border-gray-100">
+                <div>
+                  <h4 class="text-sm font-extrabold text-gray-900">Locations (Sorted by Distance)</h4>
+                  <p class="text-[11px] text-gray-500">Selected stops appear first in Excel export</p>
+                </div>
+                <span id="route-selected-badge" class="px-2.5 py-1 rounded-full bg-blue-50 text-iosBlue text-xs font-bold">0 Selected</span>
+              </div>
+              <div class="flex gap-2 mb-3">
+                <button onclick="selectAllRouteLocations(true)" class="flex-1 py-1.5 rounded-xl bg-iosBg hover:bg-gray-200 text-xs font-bold text-gray-700 transition">Select All</button>
+                <button onclick="selectAllRouteLocations(false)" class="flex-1 py-1.5 rounded-xl bg-iosBg hover:bg-gray-200 text-xs font-bold text-gray-700 transition">Clear Selection</button>
+              </div>
+              <div id="route-locations-list" class="flex-1 overflow-y-auto space-y-2 pr-1">
+                <p class="text-xs text-gray-400 text-center py-10">Upload an Excel file and click <b>Plot on Map</b> to see nearby locations.</p>
+              </div>
+            </div>
+          </div>
+        </div>
       </div><!-- End #admin-workspace -->
     </section>
 
@@ -876,15 +983,18 @@
         </div>
 
         <!-- iOS Bottom/Top Segmented Navigation for Field Team -->
-        <div class="bg-white p-1.5 rounded-2xl shadow-ios grid grid-cols-3 gap-1">
-          <button onclick="switchFieldTab('fill')" id="field-tab-btn-fill" class="py-2.5 px-2 rounded-xl text-xs font-bold bg-emerald-600 text-white shadow-sm transition">
-            A. Fill Form
+        <div class="bg-white p-1.5 rounded-2xl shadow-ios grid grid-cols-4 gap-1">
+          <button onclick="switchFieldTab('fill')" id="field-tab-btn-fill" class="py-2.5 px-1 rounded-xl text-[11px] sm:text-xs font-bold bg-emerald-600 text-white shadow-sm transition">
+            A. Fill
           </button>
-          <button onclick="switchFieldTab('data')" id="field-tab-btn-data" class="py-2.5 px-2 rounded-xl text-xs font-bold text-gray-500 hover:text-gray-900 transition">
-            B. Data (<span id="field-my-count-badge">0</span>)
+          <button onclick="switchFieldTab('upload')" id="field-tab-btn-upload" class="py-2.5 px-1 rounded-xl text-[11px] sm:text-xs font-bold text-gray-500 hover:text-gray-900 transition">
+            B. Scan
           </button>
-          <button onclick="switchFieldTab('summary')" id="field-tab-btn-summary" class="py-2.5 px-2 rounded-xl text-xs font-bold text-gray-500 hover:text-gray-900 transition">
-            C. Summary
+          <button onclick="switchFieldTab('data')" id="field-tab-btn-data" class="py-2.5 px-1 rounded-xl text-[11px] sm:text-xs font-bold text-gray-500 hover:text-gray-900 transition">
+            C. Data (<span id="field-my-count-badge">0</span>)
+          </button>
+          <button onclick="switchFieldTab('summary')" id="field-tab-btn-summary" class="py-2.5 px-1 rounded-xl text-[11px] sm:text-xs font-bold text-gray-500 hover:text-gray-900 transition">
+            D. Report
           </button>
         </div>
 
@@ -911,7 +1021,57 @@
           </form>
         </div>
 
-        <!-- FIELD TAB B: FILLED DATA LIST -->
+        <!-- FIELD TAB B: DATA UPLOAD (SCAN PAPER PHOTO -> AUTO FILL DATA SHEET) -->
+        <div id="field-tab-upload" class="hidden bg-white rounded-[24px] p-5 shadow-ios fade-in space-y-4">
+          <div class="flex items-center justify-between pb-3 border-b border-gray-100">
+            <div>
+              <h3 class="text-base font-extrabold text-gray-900">Data Upload (Scan Paper)</h3>
+              <p class="text-[11px] text-gray-500">Upload a paper photo to auto-extract rows into Data Sheet</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-purple-50 text-iosPurple text-[10px] font-bold uppercase">Auto OCR</span>
+          </div>
+
+          <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-iosBlue/40 bg-blue-50/40 hover:bg-blue-50 rounded-2xl p-6 transition">
+            <input type="file" id="ocr-paper-input" accept="image/*" capture="environment" onchange="handlePaperDataUpload(event)" class="hidden" />
+            <i class="fa-solid fa-wand-magic-sparkles text-3xl text-iosBlue mb-2"></i>
+            <p class="text-sm font-bold text-gray-800">Tap to Take Photo / Upload Paper Sheet</p>
+            <p class="text-[11px] text-gray-500 mt-1 text-center">Powered by Gemini AI — reads handwritten &amp; printed sheets accurately</p>
+          </label>
+
+          <!-- OCR Progress Bar -->
+          <div id="ocr-progress-box" class="hidden bg-iosBg rounded-2xl p-4 space-y-2">
+            <div class="flex items-center justify-between text-xs font-bold text-gray-700">
+              <span id="ocr-status-text"><i class="fa-solid fa-spinner fa-spin mr-1 text-iosBlue"></i>Reading text from paper photo...</span>
+              <span id="ocr-percent-text">0%</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-gray-200 overflow-hidden">
+              <div id="ocr-progress-bar" class="h-full bg-iosBlue transition-all duration-200" style="width: 0%;"></div>
+            </div>
+          </div>
+
+          <!-- Uploaded Paper Preview -->
+          <div id="ocr-image-preview-box" class="hidden">
+            <img id="ocr-image-preview" src="" alt="Paper Sheet" class="w-full max-h-48 object-contain rounded-xl border border-gray-200 bg-black/5" />
+          </div>
+
+          <!-- Extracted Rows Preview & Edit Before Saving -->
+          <div id="ocr-results-box" class="hidden space-y-3 pt-2 border-t border-gray-100">
+            <div class="flex items-center justify-between gap-2">
+              <h4 class="text-xs font-extrabold uppercase text-gray-600">Extracted Records (Review & Edit)</h4>
+              <div class="flex items-center gap-2">
+                <button type="button" onclick="ocrParsedRows.push({name:'',phone:'',status:'Warm'});renderOcrParsedRows()" class="px-2.5 py-1 rounded-full bg-blue-50 text-iosBlue text-[10px] font-bold hover:bg-blue-100 transition">+ Add Row</button>
+                <span id="ocr-row-count" class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">0 Rows</span>
+              </div>
+            </div>
+            <div id="ocr-extracted-list" class="space-y-2.5 max-h-72 overflow-y-auto pr-1"></div>
+            <button type="button" onclick="saveExtractedPaperRows()" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-lg flex items-center justify-center gap-2 active:scale-[0.98] transition">
+              <i class="fa-solid fa-cloud-arrow-up"></i>
+              <span>Save All to Data Sheet</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- FIELD TAB C: FILLED DATA LIST -->
         <div id="field-tab-data" class="hidden space-y-3 fade-in">
           <div class="bg-white rounded-[22px] p-4 shadow-ios flex items-center justify-between">
             <div>
@@ -1052,8 +1212,10 @@
   <script>
     // ==================== SUPABASE CLOUD CONFIG ====================
     // Paste your Supabase Project URL & Anon Public Key below for automatic cloud sync across all field devices
-    const DEFAULT_SUPABASE_URL = 'https://pwqwajcduigbnndnebla.supabase.co/rest/v1/';
-    const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_b545k0jyXZKLTvWgeHerNg__ebCXyy8';
+    const DEFAULT_SUPABASE_URL = '';
+    const DEFAULT_SUPABASE_ANON_KEY = 'https://pwqwajcduigbnndnebla.supabase.co/rest/v1/';
+    // Paste your Gemini AI API Key below (from https://aistudio.google.com/apikey) for accurate handwritten paper scanning
+    const DEFAULT_GEMINI_API_KEY = 'https://pwqwajcduigbnndnebla.supabase.co/rest/v1/';
 
     let supabaseClient = null;
     let supabaseConnected = false;
@@ -1094,9 +1256,27 @@
       renderAdminDataSection();
       renderAdminFormsAndTeams();
 
+      // Auto-logout field team if the date changed past 12:00 AM
       if (appState.activeShift) {
-        resumeActiveShiftUI();
+        const todayStr = getLocalDateYYYYMMDD(new Date().toISOString());
+        if (!appState.activeShift.shiftDate || appState.activeShift.shiftDate !== todayStr) {
+          await logoutFieldTeam();
+          showToast('New day started (12:00 AM). Please login again for today\'s shift.', 'info');
+        } else {
+          resumeActiveShiftUI();
+        }
       }
+
+      // Check every minute if midnight (12:00 AM) has passed while app stays open
+      setInterval(async () => {
+        if (appState.activeShift) {
+          const todayStr = getLocalDateYYYYMMDD(new Date().toISOString());
+          if (appState.activeShift.shiftDate && appState.activeShift.shiftDate !== todayStr) {
+            await logoutFieldTeam();
+            showToast('12:00 AM Auto-Logout: Please login again for the new day.', 'warning');
+          }
+        }
+      }, 60000);
 
       document.addEventListener('click', () => {
         const dd = document.getElementById('admin-multi-team-dropdown');
@@ -1462,16 +1642,140 @@
             { id: 'fld_shop_photo', label: 'Customer / Interaction Photo', type: 'gps_photo', options: [], isMandatory: false, isSummary: false, isDefault: false }
           ]
         });
+
         if (appState.teams.length === 0) {
-          appState.teams.push({
-            id: 'team_demo_01',
-            username: 'team1',
-            password: '1234',
-            formId: defaultFormId
-          });
+          appState.teams.push(
+            {
+              id: 'team_demo_01',
+              username: 'team1',
+              password: '1234',
+              formId: defaultFormId
+            },
+            {
+              id: 'team_demo_02',
+              username: 'team2',
+              password: '1234',
+              formId: defaultFormId
+            }
+          );
         }
+
+        if (appState.submissions.length === 0) {
+          const sampleAtt1 = createSampleGPSDataURL('ATTENDANCE CHECK-IN • TEAM 1', '#0f766e', '#14b8a6', '17.440081, 78.348915');
+          const sampleAtt2 = createSampleGPSDataURL('ATTENDANCE CHECK-IN • TEAM 2', '#1d4ed8', '#3b82f6', '17.423879, 78.473784');
+          const samplePhoto1 = createSampleGPSDataURL('STORE FRONT & DISPLAY • HYD', '#b45309', '#f59e0b', '17.440192, 78.349012');
+          const samplePhoto2 = createSampleGPSDataURL('CUSTOMER SAMPLING • INORBIT', '#6d28d9', '#8b5cf6', '17.434851, 78.386612');
+          const samplePhoto3 = createSampleGPSDataURL('PROMOTER INTERACTION • GACHIBOWLI', '#be123c', '#f43f5e', '17.443521, 78.377210');
+
+          appState.submissions.push(
+            {
+              id: 'sub_demo_01',
+              formId: defaultFormId,
+              activityName: 'Hyderabad Mall Activation',
+              teamUsername: 'team1',
+              promoterName: 'Kiran Kumar',
+              answers: {
+                'City / Area': 'Madhapur, Hyderabad',
+                'Customer Name': 'Ramesh Verma',
+                'Mobile Number': '9848012345',
+                'Lead Status': 'Hot'
+              },
+              photos: {
+                'Attendance Photo': sampleAtt1,
+                'Customer / Interaction Photo': samplePhoto1
+              },
+              gps: { lat: '17.440192', lng: '78.349012' },
+              submittedAt: new Date(Date.now() - 3600000 * 2).toISOString(),
+              syncStatus: 'synced'
+            },
+            {
+              id: 'sub_demo_02',
+              formId: defaultFormId,
+              activityName: 'Hyderabad Mall Activation',
+              teamUsername: 'team1',
+              promoterName: 'Kiran Kumar',
+              answers: {
+                'City / Area': 'Inorbit Mall, Cyberabad',
+                'Customer Name': 'Sneha Reddy',
+                'Mobile Number': '9849054321',
+                'Lead Status': 'Warm'
+              },
+              photos: {
+                'Attendance Photo': sampleAtt1,
+                'Customer / Interaction Photo': samplePhoto2
+              },
+              gps: { lat: '17.434851', lng: '78.386612' },
+              submittedAt: new Date(Date.now() - 3600000).toISOString(),
+              syncStatus: 'synced'
+            },
+            {
+              id: 'sub_demo_03',
+              formId: defaultFormId,
+              activityName: 'Hyderabad Mall Activation',
+              teamUsername: 'team2',
+              promoterName: 'Anil Sharma',
+              answers: {
+                'City / Area': 'Gachibowli, Hyderabad',
+                'Customer Name': 'Vikram Rao',
+                'Mobile Number': '9701122334',
+                'Lead Status': 'Hot'
+              },
+              photos: {
+                'Attendance Photo': sampleAtt2,
+                'Customer / Interaction Photo': samplePhoto3
+              },
+              gps: { lat: '17.443521', lng: '78.377210' },
+              submittedAt: new Date().toISOString(),
+              syncStatus: 'synced'
+            }
+          );
+        }
+
         await saveAllToLocalDB();
       }
+    }
+
+    function createSampleGPSDataURL(label, colorStart, colorEnd, coordsText) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 800;
+      canvas.height = 520;
+      const ctx = canvas.getContext('2d');
+
+      const grad = ctx.createLinearGradient(0, 0, canvas.width, canvas.height);
+      grad.addColorStop(0, colorStart);
+      grad.addColorStop(1, colorEnd);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Subtle decorative circles
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.beginPath();
+      ctx.arc(680, 110, 120, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(130, 320, 90, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Center Sample Photo Badge
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.font = 'bold 28px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('INSIGHT INDIA NETWORK', canvas.width / 2, 210);
+      ctx.font = 'bold 20px Inter, sans-serif';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.fillText(label, canvas.width / 2, 250);
+
+      // Bottom GPS Watermark Strip
+      ctx.textAlign = 'left';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+      ctx.fillRect(0, canvas.height - 64, canvas.width, 64);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = 'bold 16px Inter, sans-serif';
+      ctx.fillText(`insight india NETWORK • ${label}`, 18, canvas.height - 36);
+      ctx.font = '14px Inter, sans-serif';
+      ctx.fillText(`Lat/Lng: ${coordsText} | ${new Date().toLocaleString()}`, 18, canvas.height - 14);
+
+      return canvas.toDataURL('image/jpeg', 0.85);
     }
 
     // ==================== NAVIGATION ====================
@@ -1549,9 +1853,10 @@
     }
 
     function switchAdminTab(tab) {
-      ['create', 'data', 'analytics', 'forms'].forEach(t => {
+      ['create', 'data', 'analytics', 'forms', 'route'].forEach(t => {
         const panel = document.getElementById(`admin-tab-${t}`);
         const btn = document.getElementById(`admin-tab-btn-${t}`);
+        if (!panel || !btn) return;
         if (t === tab) {
           panel.classList.remove('hidden');
           btn.className = 'admin-tab-btn py-2 px-3 rounded-xl text-xs sm:text-sm font-bold bg-white text-gray-900 shadow-sm transition';
@@ -1569,6 +1874,9 @@
         renderPivotTable();
       } else if (tab === 'forms') {
         renderAdminFormsAndTeams();
+      } else if (tab === 'route') {
+        initRouteMap();
+        setTimeout(() => { if (routeState.map) routeState.map.invalidateSize(); }, 200);
       }
     }
 
@@ -2065,32 +2373,36 @@
       renderAdminDataSection();
     }
 
-    function clearAdminDataSearch() {
-      document.getElementById('admin-data-search').value = '';
-      document.getElementById('admin-search-clear-btn').classList.add('hidden');
-      document.getElementById('admin-search-suggestions').classList.add('hidden');
-      renderAdminDataSection();
-    }
+    function getOrderedFieldKeysForRows(rows) {
+      const ordered = [];
+      const seen = new Set();
 
-    function openPhotoPreviewModal(src, title = 'Field Photo', subtitle = '') {
-      if (!src) return;
-      const modal = document.getElementById('photo-preview-modal');
-      const img = document.getElementById('photo-preview-img');
-      const titleEl = document.getElementById('photo-preview-title');
-      const subEl = document.getElementById('photo-preview-subtitle');
-      const dlEl = document.getElementById('photo-preview-download');
+      // First follow the exact one-by-one order defined in Form Create
+      const actFilter = document.getElementById('admin-data-activity-filter')?.value || 'ALL';
+      const relevantForms = actFilter === 'ALL'
+        ? appState.forms
+        : appState.forms.filter(f => f.activityName === actFilter);
 
-      img.src = src;
-      titleEl.textContent = title;
-      subEl.textContent = subtitle;
-      dlEl.href = src;
-      dlEl.download = `${title.replace(/[^a-zA-Z0-9_-]/g, '_') || 'Field_Photo'}.jpg`;
-      modal.classList.remove('hidden');
-    }
+      relevantForms.forEach(form => {
+        (form.fields || []).forEach(fld => {
+          if (fld.type !== 'gps_photo' && fld.label && !seen.has(fld.label)) {
+            seen.add(fld.label);
+            ordered.push(fld.label);
+          }
+        });
+      });
 
-    function closePhotoPreviewModal() {
-      document.getElementById('photo-preview-modal').classList.add('hidden');
-      document.getElementById('photo-preview-img').src = '';
+      // Append any extra answer keys not in the current form definition
+      rows.forEach(r => {
+        Object.keys(r.answers || {}).forEach(k => {
+          if (!seen.has(k)) {
+            seen.add(k);
+            ordered.push(k);
+          }
+        });
+      });
+
+      return ordered;
     }
 
     function renderAdminDataSection() {
@@ -2106,9 +2418,7 @@
         return;
       }
 
-      const dynamicCols = Array.from(
-        new Set(rows.flatMap(r => Object.keys(r.answers || {})))
-      );
+      const dynamicCols = getOrderedFieldKeysForRows(rows);
 
       container.innerHTML = `
         <table class="w-full text-left text-xs border-collapse">
@@ -2125,9 +2435,9 @@
           </thead>
           <tbody class="divide-y divide-gray-100">
             ${rows.map((r, i) => {
-              // Exclude Attendance Photo from Data Sheet table (Attendance Photo stays in PPT export)
+              // Exclude Attendance Photo & Scanned Paper Sheet from Data Sheet table (they remain in PPT export)
               const fieldPhotoEntries = Object.entries(r.photos || {}).filter(
-                ([label, src]) => src && !/attendance/i.test(label)
+                ([label, src]) => src && !/attendance|scanned paper/i.test(label)
               );
               const dateText = new Date(r.submittedAt).toLocaleString();
               return `
@@ -2257,6 +2567,7 @@
         return;
       }
 
+      const orderedKeys = getOrderedFieldKeysForRows(rows);
       const sheetData = rows.map((r, i) => {
         const base = {
           'S.No': i + 1,
@@ -2265,7 +2576,8 @@
           'Team Username': r.teamUsername,
           'Promoter Name': toSentenceCase(r.promoterName)
         };
-        Object.entries(r.answers || {}).forEach(([k, v]) => {
+        orderedKeys.forEach(k => {
+          const v = r.answers ? r.answers[k] : '';
           const valStr = Array.isArray(v) ? v.join(', ') : String(v ?? '');
           base[toSentenceCase(k)] = /^\d+$/.test(valStr) ? valStr : toSentenceCase(valStr);
         });
@@ -2509,6 +2821,7 @@
         attendancePhoto: '',
         closingPhoto: '',
         defaultAnswers: {},
+        shiftDate: getLocalDateYYYYMMDD(new Date().toISOString()),
         setupComplete: false
       };
 
@@ -2609,15 +2922,16 @@
     }
 
     function switchFieldTab(tab) {
-      ['fill', 'data', 'summary'].forEach(t => {
+      ['fill', 'upload', 'data', 'summary'].forEach(t => {
         const panel = document.getElementById(`field-tab-${t}`);
         const btn = document.getElementById(`field-tab-btn-${t}`);
+        if (!panel || !btn) return;
         if (t === tab) {
           panel.classList.remove('hidden');
-          btn.className = 'py-2.5 px-2 rounded-xl text-xs font-bold bg-emerald-600 text-white shadow-sm transition';
+          btn.className = 'py-2.5 px-1 rounded-xl text-[11px] sm:text-xs font-bold bg-emerald-600 text-white shadow-sm transition';
         } else {
           panel.classList.add('hidden');
-          btn.className = 'py-2.5 px-2 rounded-xl text-xs font-bold text-gray-500 hover:text-gray-900 transition';
+          btn.className = 'py-2.5 px-1 rounded-xl text-[11px] sm:text-xs font-bold text-gray-500 hover:text-gray-900 transition';
         }
       });
       if (tab === 'data' || tab === 'summary') {
@@ -2625,23 +2939,330 @@
       }
     }
 
-    function isPhoneField(label) {
-      return /(phone|mobile|contact|whatsapp|cell)/i.test(label || '');
+    // ==================== PAPER PHOTO -> GEMINI AI AUTO DATA SHEET UPLOAD ====================
+    let ocrStampedPaperPhoto = '';
+    let ocrParsedRows = [];
+
+    function fileToBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = e => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const maxDim = 1400;
+            const scale = Math.max(img.width, img.height) > maxDim ? maxDim / Math.max(img.width, img.height) : 1;
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            resolve({ base64: dataUrl.split(',')[1], mimeType: 'image/jpeg' });
+          };
+          img.onerror = reject;
+          img.src = e.target.result;
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(file);
+      });
     }
 
-    function renderDynamicFieldInput(f, prefix, prefill = '') {
-      const inputId = `${prefix}${f.id}`;
-      const reqBadge = f.isMandatory ? '<span class="text-iosRed">*</span>' : '';
+    async function callGeminiVisionWithBackoff(payload) {
+      const apiKey = (DEFAULT_GEMINI_API_KEY || 'AQ.Ab8RN6JxK6FjDHfJwSm6dl_vi8a_348TP-Iq4dOpsyScZgSUqQ').trim();
+      if (!apiKey) {
+        throw new Error('Gemini API Key is empty in DEFAULT_GEMINI_API_KEY');
+      }
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+      let delay = 1000;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const response = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (response.ok) {
+          return await response.json();
+        }
+        if (response.status === 429 || response.status >= 500) {
+          await new Promise(r => setTimeout(r, delay));
+          delay *= 2;
+          continue;
+        }
+        throw new Error(`Gemini API HTTP ${response.status}`);
+      }
+      throw new Error('Gemini API request timed out after retries.');
+    }
 
-      if (f.type === 'number') {
-        const phoneCheckAttr = isPhoneField(f.label)
-          ? `oninput="validateLivePhoneInput(this)" maxlength="10"`
-          : '';
+    async function handlePaperDataUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file || !appState.activeShift) return;
+
+      const progBox = document.getElementById('ocr-progress-box');
+      const progBar = document.getElementById('ocr-progress-bar');
+      const pctText = document.getElementById('ocr-percent-text');
+      const statusText = document.getElementById('ocr-status-text');
+      const previewBox = document.getElementById('ocr-image-preview-box');
+      const previewImg = document.getElementById('ocr-image-preview');
+      const resultsBox = document.getElementById('ocr-results-box');
+
+      resultsBox.classList.add('hidden');
+      progBox.classList.remove('hidden');
+      progBar.style.width = '15%';
+      pctText.textContent = '15%';
+      statusText.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles fa-spin mr-1 text-iosBlue"></i>Gemini AI is reading your paper sheet...`;
+
+      const { base64, mimeType } = await fileToBase64(file);
+      ocrStampedPaperPhoto = `data:${mimeType};base64,${base64}`;
+      previewImg.src = ocrStampedPaperPhoto;
+      previewBox.classList.remove('hidden');
+
+      try {
+        progBar.style.width = '45%';
+        pctText.textContent = '45%';
+
+        const prompt = `You are a data entry assistant for a field marketing team in India.
+Extract every person/lead row written in this handwritten or printed paper sheet photo.
+For each row, extract:
+- "name": Customer full name (cleanly capitalized, empty string if missing)
+- "phone": Exactly 10-digit Indian mobile number (digits only, remove +91, spaces, dashes; empty string if not 10 digits)
+- "status": One of "Hot", "Warm", or "Cold" if written on the sheet, otherwise "Warm".
+Return ONLY a valid JSON array of objects.`;
+
+        const payload = {
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: prompt },
+                {
+                  inlineData: {
+                    mimeType,
+                    data: base64
+                  }
+                }
+              ]
+            }
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: {
+                  name: { type: 'STRING' },
+                  phone: { type: 'STRING' },
+                  status: { type: 'STRING' }
+                },
+                propertyOrdering: ['name', 'phone', 'status']
+              }
+            }
+          }
+        };
+
+        const result = await callGeminiVisionWithBackoff(payload);
+        let rawJson = result?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
+        rawJson = rawJson.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+        const parsed = JSON.parse(rawJson);
+
+        ocrParsedRows = (Array.isArray(parsed) ? parsed : []).map(item => ({
+          name: String(item.name || '').trim(),
+          phone: String(item.phone || '').replace(/\D/g, '').slice(-10),
+          status: /^(hot|warm|cold)$/i.test(String(item.status || '')) ? toSentenceCase(item.status) : 'Warm'
+        })).filter(r => r.name || r.phone);
+
+        progBar.style.width = '100%';
+        pctText.textContent = '100%';
+        statusText.innerHTML = `<i class="fa-solid fa-check-circle text-iosGreen mr-1"></i>Gemini AI extracted ${ocrParsedRows.length} rows! Review &amp; save below.`;
+        renderOcrParsedRows();
+      } catch (err) {
+        console.error('Gemini AI Vision Error:', err);
+        statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-500 mr-1"></i>Gemini AI unavailable — using offline scanner...`;
+        if (window.Tesseract) {
+          try {
+            const tessRes = await Tesseract.recognize(file, 'eng', {
+              logger: m => {
+                if (m.status === 'recognizing text') {
+                  const pct = Math.min(99, Math.round((m.progress || 0) * 100));
+                  progBar.style.width = `${pct}%`;
+                  pctText.textContent = `${pct}%`;
+                }
+              }
+            });
+            progBar.style.width = '100%';
+            pctText.textContent = '100%';
+            statusText.innerHTML = `<i class="fa-solid fa-check-circle text-iosGreen mr-1"></i>Offline scan complete! Review rows below.`;
+            parseOcrTextIntoRows(tessRes?.data?.text || '');
+          } catch (tessErr) {
+            console.error('Fallback OCR Error:', tessErr);
+            showToast('Could not read photo clearly. Try a brighter, straight photo.', 'error');
+          }
+        } else {
+          showToast('Gemini AI scan failed. Please check internet and try again.', 'error');
+        }
+      }
+    }
+
+    function parseOcrTextIntoRows(rawText) {
+      const lines = rawText.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 2);
+      ocrParsedRows = [];
+
+      lines.forEach(line => {
+        const phoneMatch = line.replace(/[\s\-()]/g, '').match(/(\d{10})/);
+        if (phoneMatch) {
+          const phone = phoneMatch[1];
+          const cleanedName = line
+            .replace(/\+?\d[\d\s\-()]{8,14}/g, '')
+            .replace(/^\d+[\.\)\-\s]+/, '')
+            .replace(/[^a-zA-Z\s.]/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          const statusMatch = line.match(/\b(Hot|Warm|Cold)\b/i);
+          if (cleanedName.length >= 2 || phone.length === 10) {
+            ocrParsedRows.push({
+              name: cleanedName || 'Unknown',
+              phone,
+              status: statusMatch ? toSentenceCase(statusMatch[1]) : 'Warm'
+            });
+          }
+        }
+      });
+
+      renderOcrParsedRows();
+    }
+
+    function renderOcrParsedRows() {
+      const resultsBox = document.getElementById('ocr-results-box');
+      const listEl = document.getElementById('ocr-extracted-list');
+      const countEl = document.getElementById('ocr-row-count');
+      if (!resultsBox || !listEl || !countEl) return;
+
+      countEl.textContent = `${ocrParsedRows.length} Row${ocrParsedRows.length === 1 ? '' : 's'}`;
+      resultsBox.classList.remove('hidden');
+
+      if (ocrParsedRows.length === 0) {
+        listEl.innerHTML = `<p class="text-xs text-gray-500 text-center py-4">No clear text found. Retake the photo with good lighting.</p>`;
+        return;
+      }
+
+      listEl.innerHTML = ocrParsedRows.map((row, idx) => `
+        <div class="p-3 rounded-xl bg-iosBg border border-gray-200/70 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] font-bold uppercase text-gray-500">Row #${idx + 1}</span>
+            <button type="button" onclick="ocrParsedRows.splice(${idx},1);renderOcrParsedRows()" class="text-iosRed text-xs"><i class="fa-solid fa-trash"></i></button>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <input type="text" value="${escapeHtml(row.name)}" oninput="ocrParsedRows[${idx}].name=this.value" placeholder="Name" class="px-3 py-2 rounded-lg bg-white text-xs font-semibold outline-none focus:ring-2 focus:ring-iosBlue" />
+            <input type="tel" maxlength="10" value="${escapeHtml(row.phone)}" oninput="this.value=this.value.replace(/\\D/g,'');ocrParsedRows[${idx}].phone=this.value" placeholder="10-digit Mobile" class="px-3 py-2 rounded-lg bg-white text-xs font-semibold outline-none focus:ring-2 focus:ring-iosBlue" />
+            <select onchange="ocrParsedRows[${idx}].status=this.value" class="px-3 py-2 rounded-lg bg-white text-xs font-semibold outline-none focus:ring-2 focus:ring-iosBlue">
+              <option value="Hot" ${row.status === 'Hot' ? 'selected' : ''}>Hot</option>
+              <option value="Warm" ${row.status === 'Warm' ? 'selected' : ''}>Warm</option>
+              <option value="Cold" ${row.status === 'Cold' ? 'selected' : ''}>Cold</option>
+            </select>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function saveExtractedPaperRows() {
+      if (!appState.activeShift || ocrParsedRows.length === 0) return;
+
+      const form = appState.forms.find(f => f.id === appState.activeShift.formId);
+      if (!form) return;
+
+      const fields = (form.fields || []).filter(f => !f.isDefault);
+      const nameField = fields.find(f => /name/i.test(f.label))?.label || 'Customer Name';
+      const phoneField = fields.find(f => isPhoneField(f.label))?.label || 'Mobile Number';
+      const statusField = fields.find(f => /status|lead/i.test(f.label))?.label || null;
+
+      let savedCount = 0;
+      for (const row of ocrParsedRows) {
+        if (!row.name && !row.phone) continue;
+        if (row.phone && !/^\d{10}$/.test(row.phone)) {
+          showToast(`Invalid phone "${row.phone}" — please enter exactly 10 digits.`, 'error');
+          return;
+        }
+        const answers = {
+          ...(appState.activeShift.defaultAnswers || {}),
+          [nameField]: row.name || 'N/A',
+          [phoneField]: row.phone || ''
+        };
+        if (statusField) {
+          answers[statusField] = row.status || 'Warm';
+        }
+        const photos = {};
+        if (appState.activeShift.attendancePhoto) {
+          photos['Attendance Photo'] = appState.activeShift.attendancePhoto;
+        }
+        if (ocrStampedPaperPhoto) {
+          photos['Scanned Paper Sheet'] = ocrStampedPaperPhoto;
+        }
+
+        appState.submissions.unshift({
+          id: 'sub_ocr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          formId: form.id,
+          activityName: appState.activeShift.activityName,
+          teamUsername: appState.activeShift.teamUsername,
+          promoterName: appState.activeShift.promoterName,
+          answers,
+          photos,
+          gps: null,
+          submittedAt: new Date().toISOString(),
+          syncStatus: 'pending'
+        });
+        savedCount++;
+      }
+
+      if (savedCount === 0) {
+        showToast('No valid rows to save.', 'warning');
+        return;
+      }
+
+      await saveAllToLocalDB();
+      await syncPendingToSupabase();
+
+      ocrParsedRows = [];
+      ocrStampedPaperPhoto = '';
+      document.getElementById('ocr-results-box').classList.add('hidden');
+      document.getElementById('ocr-progress-box').classList.add('hidden');
+      document.getElementById('ocr-image-preview-box').classList.add('hidden');
+      const paperInput = document.getElementById('ocr-paper-input');
+      if (paperInput) paperInput.value = '';
+
+      updateFieldMyDataAndSummary();
+      renderAdminDataSection();
+      showToast(`${savedCount} rows saved from paper photo to Data Sheet!`, 'success');
+      switchFieldTab('data');
+    }
+
+    function isPhoneField(label) {
+      return /phone|mobile|contact|number|whatsapp|cell/i.test(String(label || ''));
+    }
+
+    function renderDynamicFieldInput(f, prefix = 'entry_', existingVal = '') {
+      const inputId = `${prefix}${f.id}`;
+      const reqStar = f.isMandatory ? '<span class="text-iosRed">*</span>' : '';
+      const valStr = Array.isArray(existingVal) ? existingVal : String(existingVal ?? '');
+
+      if (f.type === 'text') {
         return `
           <div>
-            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqBadge}</label>
-            <input type="tel" inputmode="numeric" id="${inputId}" value="${escapeHtml(String(prefill || ''))}" ${phoneCheckAttr} placeholder="Enter ${escapeHtml(f.label)}" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-semibold outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
-            ${isPhoneField(f.label) ? `<p id="${inputId}_err" class="hidden text-[11px] font-bold text-iosRed mt-1">Wrong entry! Only 10 digits allowed.</p>` : ''}
+            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqStar}</label>
+            <input type="text" id="${inputId}" value="${escapeHtml(valStr)}" placeholder="Enter ${escapeHtml(f.label)}" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-semibold outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
+          </div>
+        `;
+      }
+
+      if (f.type === 'number') {
+        const isPhone = isPhoneField(f.label);
+        return `
+          <div>
+            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqStar}</label>
+            <input type="${isPhone ? 'tel' : 'number'}" id="${inputId}" value="${escapeHtml(valStr)}"
+              ${isPhone ? `maxlength="10" oninput="this.value=this.value.replace(/\\D/g,''); const w=document.getElementById('${inputId}_warn'); if(w){ if(this.value.length>0 && this.value.length!==10){ w.textContent='Wrong entry! Only 10 digits allowed'; w.classList.remove('hidden'); } else { w.classList.add('hidden'); } }"` : ''}
+              placeholder="${isPhone ? 'Enter 10-digit mobile number' : 'Enter ' + escapeHtml(f.label)}"
+              class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-semibold outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
+            ${isPhone ? `<p id="${inputId}_warn" class="hidden text-[11px] font-bold text-iosRed mt-1"></p>` : ''}
           </div>
         `;
       }
@@ -2649,12 +3270,12 @@
       if (f.type === 'radio') {
         return `
           <div>
-            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqBadge}</label>
+            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqStar}</label>
             <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
               ${(f.options || []).map(opt => `
-                <label class="cursor-pointer flex items-center gap-2 p-3 rounded-xl bg-iosBg hover:bg-blue-50 border border-transparent has-[:checked]:border-iosBlue has-[:checked]:bg-blue-50 transition">
-                  <input type="radio" name="${inputId}" value="${escapeHtml(opt)}" ${prefill === opt ? 'checked' : ''} class="accent-iosBlue" />
-                  <span class="text-xs font-bold text-gray-800">${escapeHtml(opt)}</span>
+                <label class="cursor-pointer flex items-center gap-2 px-3 py-2.5 rounded-xl bg-iosBg text-xs font-bold text-gray-800 hover:bg-blue-50 transition">
+                  <input type="radio" name="${inputId}" value="${escapeHtml(opt)}" ${valStr === opt ? 'checked' : ''} class="accent-iosBlue" />
+                  <span>${escapeHtml(opt)}</span>
                 </label>
               `).join('')}
             </div>
@@ -2663,15 +3284,15 @@
       }
 
       if (f.type === 'checkbox') {
-        const checkedArr = Array.isArray(prefill) ? prefill : [];
+        const selectedArr = Array.isArray(valStr) ? valStr : [];
         return `
           <div>
-            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqBadge}</label>
+            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqStar}</label>
             <div class="grid grid-cols-2 gap-2">
               ${(f.options || []).map(opt => `
-                <label class="cursor-pointer flex items-center gap-2 p-3 rounded-xl bg-iosBg hover:bg-blue-50 border border-transparent has-[:checked]:border-iosBlue has-[:checked]:bg-blue-50 transition">
-                  <input type="checkbox" name="${inputId}" value="${escapeHtml(opt)}" ${checkedArr.includes(opt) ? 'checked' : ''} class="accent-iosBlue" />
-                  <span class="text-xs font-bold text-gray-800">${escapeHtml(opt)}</span>
+                <label class="cursor-pointer flex items-center gap-2 px-3 py-2.5 rounded-xl bg-iosBg text-xs font-bold text-gray-800 hover:bg-blue-50 transition">
+                  <input type="checkbox" name="${inputId}" value="${escapeHtml(opt)}" ${selectedArr.includes(opt) ? 'checked' : ''} class="accent-iosBlue rounded" />
+                  <span>${escapeHtml(opt)}</span>
                 </label>
               `).join('')}
             </div>
@@ -2682,15 +3303,15 @@
       if (f.type === 'gps_photo') {
         return `
           <div>
-            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqBadge}</label>
+            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqStar}</label>
+            <input type="hidden" id="${inputId}" value="${escapeHtml(valStr)}" />
             <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-blue-300 bg-blue-50/40 hover:bg-blue-50 rounded-2xl p-4 transition">
               <input type="file" accept="image/*" capture="environment" onchange="handleFieldPhotoSelected(event, '${inputId}')" class="hidden" />
               <div id="${inputId}_preview" class="text-center">
-                <i class="fa-solid fa-camera text-xl text-iosBlue mb-1"></i>
-                <p class="text-xs font-bold text-gray-800">Tap to Capture GPS Photo</p>
+                <i class="fa-solid fa-camera text-2xl text-iosBlue mb-1"></i>
+                <p class="text-xs font-bold text-iosBlue">Tap to Capture GPS Photo</p>
               </div>
             </label>
-            <input type="hidden" id="${inputId}" />
           </div>
         `;
       }
@@ -2698,35 +3319,23 @@
       if (f.type === 'video') {
         return `
           <div>
-            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqBadge}</label>
-            <input type="file" accept="video/*" capture="environment" onchange="handleFieldVideoSelected(event, '${inputId}')" class="w-full text-xs text-gray-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:bg-iosBlue file:text-white file:font-bold" />
-            <input type="hidden" id="${inputId}" />
+            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqStar}</label>
+            <input type="hidden" id="${inputId}" value="${escapeHtml(valStr)}" />
+            <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-purple-300 bg-purple-50/40 hover:bg-purple-50 rounded-2xl p-4 transition">
+              <input type="file" accept="video/*" capture="environment" onchange="handleFieldVideoSelected(event, '${inputId}')" class="hidden" />
+              <div class="text-center">
+                <i class="fa-solid fa-video text-2xl text-iosPurple mb-1"></i>
+                <p class="text-xs font-bold text-iosPurple">Tap to Record / Upload Video</p>
+              </div>
+            </label>
           </div>
         `;
       }
 
-      return `
-        <div>
-          <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">${escapeHtml(f.label)} ${reqBadge}</label>
-          <input type="text" id="${inputId}" value="${escapeHtml(String(prefill || ''))}" placeholder="Enter ${escapeHtml(f.label)}" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-semibold outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
-        </div>
-      `;
+      return '';
     }
 
-    function validateLivePhoneInput(inputEl) {
-      const digitsOnly = inputEl.value.replace(/\D/g, '');
-      inputEl.value = digitsOnly;
-      const errEl = document.getElementById(`${inputEl.id}_err`);
-      if (errEl) {
-        if (digitsOnly.length > 0 && digitsOnly.length !== 10) {
-          errEl.classList.remove('hidden');
-        } else {
-          errEl.classList.add('hidden');
-        }
-      }
-    }
-
-    function readFieldInputValue(f, prefix) {
+    function readFieldInputValue(f, prefix = 'entry_') {
       const inputId = `${prefix}${f.id}`;
       if (f.type === 'radio') {
         const checked = document.querySelector(`input[name="${inputId}"]:checked`);
@@ -2829,8 +3438,11 @@
 
     function updateFieldMyDataAndSummary() {
       if (!appState.activeShift) return;
+      const todayStr = getLocalDateYYYYMMDD(new Date().toISOString());
       const mySubs = appState.submissions.filter(
-        s => s.teamUsername === appState.activeShift.teamUsername && s.activityName === appState.activeShift.activityName
+        s => s.teamUsername === appState.activeShift.teamUsername &&
+             s.activityName === appState.activeShift.activityName &&
+             getLocalDateYYYYMMDD(s.submittedAt) === todayStr
       );
 
       document.getElementById('field-my-count-badge').textContent = mySubs.length;
@@ -2841,26 +3453,54 @@
       if (mySubs.length === 0) {
         listEl.innerHTML = `<p class="p-8 text-center text-xs text-gray-400">No entries submitted yet today.</p>`;
       } else {
+        const formObj = appState.forms.find(f => f.id === appState.activeShift.formId);
+        const orderedCols = [];
+        const seenCols = new Set();
+        (formObj?.fields || []).forEach(fld => {
+          if (fld.type !== 'gps_photo' && fld.label && !seenCols.has(fld.label)) {
+            seenCols.add(fld.label);
+            orderedCols.push(fld.label);
+          }
+        });
+        mySubs.forEach(s => {
+          Object.keys(s.answers || {}).forEach(k => {
+            if (!seenCols.has(k)) {
+              seenCols.add(k);
+              orderedCols.push(k);
+            }
+          });
+        });
+
         listEl.innerHTML = `
-          <div class="divide-y divide-gray-100">
-            ${mySubs.map((s, idx) => `
-              <div class="p-4 flex items-start justify-between gap-3">
-                <div>
-                  <div class="flex items-center gap-2">
-                    <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">#${mySubs.length - idx}</span>
-                    <span class="text-[11px] text-gray-400">${new Date(s.submittedAt).toLocaleTimeString()}</span>
-                  </div>
-                  <div class="mt-1.5 space-y-0.5 text-xs">
-                    ${Object.entries(s.answers || {}).map(([k, v]) => `
-                      <p><span class="text-gray-500">${escapeHtml(k)}:</span> <span class="font-bold text-gray-900">${escapeHtml(Array.isArray(v) ? v.join(', ') : String(v))}</span></p>
-                    `).join('')}
-                  </div>
-                </div>
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${s.syncStatus === 'synced' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">
-                  ${s.syncStatus === 'synced' ? 'Synced' : 'Local'}
-                </span>
-              </div>
-            `).join('')}
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr class="bg-iosBg text-gray-500 uppercase text-[10px] font-bold border-b border-gray-200 whitespace-nowrap">
+                  <th class="py-2.5 px-3">#</th>
+                  <th class="py-2.5 px-3">Time</th>
+                  ${orderedCols.map(c => `<th class="py-2.5 px-3">${escapeHtml(c)}</th>`).join('')}
+                  <th class="py-2.5 px-3 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                ${mySubs.map((s, idx) => `
+                  <tr class="hover:bg-blue-50/40 transition whitespace-nowrap">
+                    <td class="py-2.5 px-3 font-bold text-emerald-700">#${mySubs.length - idx}</td>
+                    <td class="py-2.5 px-3 text-gray-500">${new Date(s.submittedAt).toLocaleTimeString()}</td>
+                    ${orderedCols.map(c => {
+                      const val = s.answers ? s.answers[c] : '';
+                      const disp = Array.isArray(val) ? val.join(', ') : (val ?? '-');
+                      return `<td class="py-2.5 px-3 font-semibold text-gray-900">${escapeHtml(String(disp))}</td>`;
+                    }).join('')}
+                    <td class="py-2.5 px-3 text-right">
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${s.syncStatus === 'synced' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}">
+                        ${s.syncStatus === 'synced' ? 'Synced' : 'Local'}
+                      </span>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
           </div>
         `;
       }
@@ -2902,8 +3542,11 @@
 
     function copyEveningReportText() {
       if (!appState.activeShift) return;
+      const todayStr = getLocalDateYYYYMMDD(new Date().toISOString());
       const mySubs = appState.submissions.filter(
-        s => s.teamUsername === appState.activeShift.teamUsername && s.activityName === appState.activeShift.activityName
+        s => s.teamUsername === appState.activeShift.teamUsername &&
+             s.activityName === appState.activeShift.activityName &&
+             getLocalDateYYYYMMDD(s.submittedAt) === todayStr
       );
       const lines = [
         `*INSIGHT INDIA NETWORK — EVENING REPORT*`,
@@ -3019,6 +3662,432 @@
       setTimeout(() => {
         toast.remove();
       }, 3600);
+    }
+
+    // ==================== ADMIN ROUTE PLANNER (TAB E) ====================
+    const routeState = {
+      rawRows: [],
+      headers: [],
+      selectedColumns: [],
+      startPointCoords: null,
+      locations: [],
+      map: null,
+      markersLayer: null,
+      routeLine: null,
+      sidePanelOpen: true,
+      totalRoadKm: null
+    };
+
+    function toggleRouteSidePanel() {
+      routeState.sidePanelOpen = !routeState.sidePanelOpen;
+      const mapWrap = document.getElementById('route-map-wrapper');
+      const sidePanel = document.getElementById('route-side-panel');
+      const toggleText = document.getElementById('route-panel-toggle-text');
+      if (!mapWrap || !sidePanel || !toggleText) return;
+
+      if (routeState.sidePanelOpen) {
+        sidePanel.classList.remove('hidden');
+        mapWrap.classList.remove('lg:col-span-12');
+        mapWrap.classList.add('lg:col-span-7');
+        toggleText.textContent = 'Hide Locations Panel';
+      } else {
+        sidePanel.classList.add('hidden');
+        mapWrap.classList.remove('lg:col-span-7');
+        mapWrap.classList.add('lg:col-span-12');
+        toggleText.textContent = 'Show Locations Panel';
+      }
+      setTimeout(() => {
+        if (routeState.map) routeState.map.invalidateSize();
+      }, 220);
+    }
+
+    async function updateAccurateRoadRoute() {
+      const distBadge = document.getElementById('route-total-distance-badge');
+      const distText = document.getElementById('route-total-distance-text');
+      if (!routeState.map || !routeState.startPointCoords) return;
+
+      const orderedSelected = routeState.locations
+        .filter(l => l.selectedOrder > 0 && l.lat !== null && l.lng !== null)
+        .sort((a, b) => a.selectedOrder - b.selectedOrder);
+
+      if (orderedSelected.length === 0) {
+        routeState.totalRoadKm = null;
+        if (distBadge) distBadge.classList.add('hidden');
+        return;
+      }
+
+      const waypoints = [routeState.startPointCoords, ...orderedSelected];
+      const coordStr = waypoints.map(p => `${p.lng},${p.lat}`).join(';');
+
+      try {
+        const res = await fetch(`https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`);
+        if (!res.ok) throw new Error('OSRM routing unavailable');
+        const data = await res.json();
+        const route = data?.routes?.[0];
+        if (!route) throw new Error('No road route found');
+
+        const totalKm = Number((route.distance / 1000).toFixed(2));
+        routeState.totalRoadKm = totalKm;
+
+        // Save accurate road leg distance (km) onto each selected stop
+        let cumulativeKm = 0;
+        (route.legs || []).forEach((leg, idx) => {
+          const legKm = Number((leg.distance / 1000).toFixed(2));
+          cumulativeKm = Number((cumulativeKm + legKm).toFixed(2));
+          if (orderedSelected[idx]) {
+            orderedSelected[idx].roadLegKm = legKm;
+            orderedSelected[idx].roadCumulativeKm = cumulativeKm;
+          }
+        });
+
+        // Draw real road polyline on map
+        if (routeState.routeLine) {
+          routeState.map.removeLayer(routeState.routeLine);
+        }
+        const latLngs = route.geometry.coordinates.map(([lng, lat]) => [lat, lng]);
+        routeState.routeLine = L.polyline(latLngs, { color: '#007AFF', weight: 4, opacity: 0.9 }).addTo(routeState.map);
+
+        // Add point-to-point distance labels directly on the map between consecutive stops
+        orderedSelected.forEach((loc, idx) => {
+          const prev = idx === 0 ? routeState.startPointCoords : orderedSelected[idx - 1];
+          const midLat = (prev.lat + loc.lat) / 2;
+          const midLng = (prev.lng + loc.lng) / 2;
+          if (loc.roadLegKm != null) {
+            L.tooltip({
+              permanent: true,
+              direction: 'center',
+              className: 'bg-white text-iosBlue font-bold text-[10px] px-1.5 py-0.5 rounded shadow border border-blue-200'
+            })
+            .setLatLng([midLat, midLng])
+            .setContent(`${loc.roadLegKm} km`)
+            .addTo(routeState.markersLayer);
+          }
+        });
+
+        if (distBadge && distText) {
+          distBadge.classList.remove('hidden');
+          distBadge.classList.add('inline-flex');
+          distText.textContent = `Total Road Distance: ${totalKm} km (${orderedSelected.length} stops)`;
+        }
+      } catch (err) {
+        console.warn('OSRM road distance fallback:', err);
+        let cumulativeKm = 0;
+        orderedSelected.forEach((loc, idx) => {
+          const prev = idx === 0 ? routeState.startPointCoords : orderedSelected[idx - 1];
+          const legKm = Number(haversineKm(prev.lat, prev.lng, loc.lat, loc.lng).toFixed(2));
+          cumulativeKm = Number((cumulativeKm + legKm).toFixed(2));
+          loc.roadLegKm = legKm;
+          loc.roadCumulativeKm = cumulativeKm;
+
+          const midLat = (prev.lat + loc.lat) / 2;
+          const midLng = (prev.lng + loc.lng) / 2;
+          L.tooltip({
+            permanent: true,
+            direction: 'center',
+            className: 'bg-white text-iosBlue font-bold text-[10px] px-1.5 py-0.5 rounded shadow border border-blue-200'
+          })
+          .setLatLng([midLat, midLng])
+          .setContent(`${legKm} km`)
+          .addTo(routeState.markersLayer);
+        });
+        routeState.totalRoadKm = cumulativeKm;
+        if (distBadge && distText) {
+          distBadge.classList.remove('hidden');
+          distBadge.classList.add('inline-flex');
+          distText.textContent = `Est. Distance: ${cumulativeKm} km (${orderedSelected.length} stops)`;
+        }
+      }
+    }
+
+    function haversineKm(lat1, lon1, lat2, lon2) {
+      const R = 6371;
+      const dLat = ((lat2 - lat1) * Math.PI) / 180;
+      const dLon = ((lon2 - lon1) * Math.PI) / 180;
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos((lat1 * Math.PI) / 180) *
+          Math.cos((lat2 * Math.PI) / 180) *
+          Math.sin(dLon / 2) *
+          Math.sin(dLon / 2);
+      return R * (2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    }
+
+    function initRouteMap() {
+      const mapEl = document.getElementById('route-map-container');
+      if (!mapEl || !window.L) return;
+      if (!routeState.map) {
+        routeState.map = L.map(mapEl).setView([17.385, 78.4867], 11);
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+          attribution: 'Tiles &copy; Esri',
+          maxZoom: 19
+        }).addTo(routeState.map);
+        routeState.markersLayer = L.layerGroup().addTo(routeState.map);
+      }
+    }
+
+    function handleRouteExcelUpload(event) {
+      const file = event.target.files?.[0];
+      if (!file || !window.XLSX) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(ws, { defval: '' });
+        if (!rows.length) {
+          showToast('Excel file is empty.', 'warning');
+          return;
+        }
+        routeState.rawRows = rows;
+        routeState.headers = Object.keys(rows[0]);
+        routeState.selectedColumns = [routeState.headers[0]];
+
+        const box = document.getElementById('route-columns-box');
+        const wrap = document.getElementById('route-column-checkboxes');
+        box.classList.remove('hidden');
+        wrap.innerHTML = routeState.headers.map(h => `
+          <label class="cursor-pointer inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-iosBg text-xs font-bold text-gray-800 hover:bg-blue-50 transition">
+            <input type="checkbox" value="${escapeHtml(h)}" ${routeState.selectedColumns.includes(h) ? 'checked' : ''} onchange="toggleRouteColumn(this)" class="accent-iosBlue w-3.5 h-3.5 rounded" />
+            <span>${escapeHtml(h)}</span>
+          </label>
+        `).join('');
+        showToast(`Loaded ${rows.length} rows. Select location column(s) and click Plot on Map.`, 'success');
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function toggleRouteColumn(cb) {
+      const col = cb.value;
+      if (cb.checked && !routeState.selectedColumns.includes(col)) {
+        routeState.selectedColumns.push(col);
+      } else if (!cb.checked) {
+        routeState.selectedColumns = routeState.selectedColumns.filter(c => c !== col);
+      }
+    }
+
+    async function geocodePlace(query) {
+      const clean = String(query || '')
+        .replace(/\b(local|area|auto stand|stand|veg(etable|itable)? market)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const tries = [
+        `${query}, Telangana, India`,
+        `${clean}, Telangana, India`,
+        `${clean}, India`
+      ];
+      for (const q of tries) {
+        try {
+          const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1`);
+          if (res.ok) {
+            const data = await res.json();
+            const feat = data?.features?.[0];
+            if (feat?.geometry?.coordinates) {
+              const [lng, lat] = feat.geometry.coordinates;
+              return { lat: Number(lat), lng: Number(lng) };
+            }
+          }
+        } catch {}
+      }
+      return null;
+    }
+
+    async function plotRouteLocationsOnMap() {
+      if (!routeState.rawRows.length) {
+        showToast('Please upload an Excel file first.', 'warning');
+        return;
+      }
+      if (!routeState.selectedColumns.length) {
+        showToast('Please select at least one Excel column checkbox.', 'warning');
+        return;
+      }
+
+      initRouteMap();
+      const startInput = (document.getElementById('route-start-point').value || 'Hyderabad').trim();
+      const progBox = document.getElementById('route-progress-box');
+      const progText = document.getElementById('route-progress-text');
+      const progCount = document.getElementById('route-progress-count');
+
+      progBox.classList.remove('hidden');
+      progText.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Locating Starting Point: ${escapeHtml(startInput)}...`;
+
+      const startCoords = await geocodePlace(startInput);
+      routeState.startPointCoords = startCoords || { lat: 17.385, lng: 78.4867 };
+
+      routeState.locations = [];
+      for (let i = 0; i < routeState.rawRows.length; i++) {
+        const row = routeState.rawRows[i];
+        const locName = routeState.selectedColumns.map(c => row[c]).filter(Boolean).join(', ').trim();
+        progText.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1.5"></i>Mapping: ${escapeHtml(locName || 'Row ' + (i + 1))}`;
+        progCount.textContent = `${i + 1} / ${routeState.rawRows.length}`;
+
+        const coords = locName ? await geocodePlace(locName) : null;
+        const distFromStart = coords
+          ? Number(haversineKm(routeState.startPointCoords.lat, routeState.startPointCoords.lng, coords.lat, coords.lng).toFixed(2))
+          : null;
+
+        routeState.locations.push({
+          rowIndex: i,
+          rawRow: row,
+          name: locName || `Row ${i + 1}`,
+          lat: coords?.lat ?? null,
+          lng: coords?.lng ?? null,
+          distFromStartKm: distFromStart,
+          selectedOrder: 0,
+          roadLegKm: null,
+          roadCumulativeKm: null
+        });
+      }
+
+      progBox.classList.add('hidden');
+      routeState.locations.sort((a, b) => {
+        if (a.distFromStartKm === null) return 1;
+        if (b.distFromStartKm === null) return -1;
+        return a.distFromStartKm - b.distFromStartKm;
+      });
+      await renderRouteMapAndList();
+      showToast('All locations plotted on map! Click pins to select your route.', 'success');
+    }
+
+    function toggleRouteStop(idx) {
+      const loc = routeState.locations[idx];
+      if (!loc) return;
+      if (loc.selectedOrder > 0) {
+        const removedOrder = loc.selectedOrder;
+        loc.selectedOrder = 0;
+        loc.roadLegKm = null;
+        loc.roadCumulativeKm = null;
+        routeState.locations.forEach(l => {
+          if (l.selectedOrder > removedOrder) l.selectedOrder--;
+        });
+      } else {
+        const maxOrder = routeState.locations.reduce((m, l) => Math.max(m, l.selectedOrder), 0);
+        loc.selectedOrder = maxOrder + 1;
+      }
+      renderRouteMapAndList();
+    }
+
+    function selectAllRouteLocations(selectAll) {
+      let order = 1;
+      routeState.locations.forEach(loc => {
+        if (selectAll) {
+          loc.selectedOrder = order++;
+        } else {
+          loc.selectedOrder = 0;
+          loc.roadLegKm = null;
+          loc.roadCumulativeKm = null;
+        }
+      });
+      renderRouteMapAndList();
+    }
+
+    async function renderRouteMapAndList() {
+      initRouteMap();
+      if (routeState.markersLayer) routeState.markersLayer.clearLayers();
+      if (routeState.routeLine) {
+        routeState.map.removeLayer(routeState.routeLine);
+        routeState.routeLine = null;
+      }
+
+      const bounds = [];
+      if (routeState.startPointCoords) {
+        const { lat, lng } = routeState.startPointCoords;
+        bounds.push([lat, lng]);
+        L.circleMarker([lat, lng], { radius: 9, color: '#059669', fillColor: '#10B981', fillOpacity: 1, weight: 2 })
+          .bindTooltip(`START: ${document.getElementById('route-start-point').value || 'Start'}`, { permanent: true, direction: 'top', className: 'font-bold text-[11px] bg-emerald-600 text-white px-2 py-0.5 rounded shadow' })
+          .addTo(routeState.markersLayer);
+      }
+
+      routeState.locations.forEach((loc, idx) => {
+        if (loc.lat !== null && loc.lng !== null) {
+          bounds.push([loc.lat, loc.lng]);
+          const isSel = loc.selectedOrder > 0;
+          const label = isSel ? `#${loc.selectedOrder} ${loc.name}` : loc.name;
+          const marker = L.circleMarker([loc.lat, loc.lng], {
+            radius: isSel ? 9 : 7,
+            color: isSel ? '#0051B5' : '#6B7280',
+            fillColor: isSel ? '#007AFF' : '#9CA3AF',
+            fillOpacity: 0.95,
+            weight: 2
+          });
+          marker.bindTooltip(label, {
+            permanent: true,
+            direction: 'top',
+            offset: [0, -6],
+            className: isSel ? 'font-bold text-[10px] bg-iosBlue text-white px-1.5 py-0.5 rounded shadow' : 'font-semibold text-[10px] bg-white text-gray-800 px-1.5 py-0.5 rounded shadow border border-gray-200'
+          });
+          marker.on('click', () => toggleRouteStop(idx));
+          marker.addTo(routeState.markersLayer);
+        }
+      });
+
+      await updateAccurateRoadRoute();
+
+      if (bounds.length > 0) {
+        routeState.map.fitBounds(bounds, { padding: [40, 40] });
+      }
+
+      const selectedCount = routeState.locations.filter(l => l.selectedOrder > 0).length;
+      const badge = document.getElementById('route-selected-badge');
+      if (badge) badge.textContent = `${selectedCount} Selected`;
+
+      const listEl = document.getElementById('route-locations-list');
+      if (listEl) {
+        listEl.innerHTML = routeState.locations.map((loc, idx) => {
+          const isSel = loc.selectedOrder > 0;
+          const distText = isSel && loc.roadLegKm != null
+            ? `From prev: ${loc.roadLegKm} km • Total: ${loc.roadCumulativeKm} km`
+            : (loc.distFromStartKm !== null ? `${loc.distFromStartKm} km from start` : 'Not found on map');
+          return `
+            <div onclick="toggleRouteStop(${idx})" class="cursor-pointer p-3 rounded-2xl border transition flex items-center justify-between gap-2 ${isSel ? 'bg-blue-50/70 border-iosBlue' : 'bg-iosBg/60 border-gray-200/70 hover:bg-gray-100'}">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <input type="checkbox" ${isSel ? 'checked' : ''} onclick="event.stopPropagation(); toggleRouteStop(${idx})" class="accent-iosBlue w-4 h-4 rounded shrink-0" />
+                <div class="min-w-0">
+                  <p class="text-xs font-extrabold text-gray-900 truncate">${isSel ? `<span class="text-iosBlue mr-1">#${loc.selectedOrder}</span>` : ''}${escapeHtml(loc.name)}</p>
+                  <p class="text-[11px] font-medium ${isSel ? 'text-iosBlue' : 'text-gray-500'}">${distText}</p>
+                </div>
+              </div>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${isSel ? 'bg-iosBlue text-white' : 'bg-white text-gray-500 border border-gray-200'}">${isSel ? 'Stop ' + loc.selectedOrder : 'Pick'}</span>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    function exportRoutePlanExcel() {
+      if (!routeState.locations.length || !window.XLSX) {
+        showToast('No plotted locations to export.', 'warning');
+        return;
+      }
+
+      const sorted = [...routeState.locations].sort((a, b) => {
+        if (a.selectedOrder > 0 && b.selectedOrder > 0) return a.selectedOrder - b.selectedOrder;
+        if (a.selectedOrder > 0) return -1;
+        if (b.selectedOrder > 0) return 1;
+        return (a.distFromStartKm ?? 99999) - (b.distFromStartKm ?? 99999);
+      });
+
+      const lastSelectedCol = routeState.selectedColumns[routeState.selectedColumns.length - 1];
+      const exportRows = sorted.map(loc => {
+        const out = {};
+        // Place Distance columns right next to the selected Location column
+        routeState.headers.forEach(h => {
+          out[h] = loc.rawRow[h];
+          if (h === lastSelectedCol) {
+            out['Distance From Previous (km)'] = loc.roadLegKm ?? '';
+            out['Total Route Distance (km)'] = loc.roadCumulativeKm ?? (loc.distFromStartKm ?? '');
+          }
+        });
+        out['Route Order'] = loc.selectedOrder > 0 ? loc.selectedOrder : '';
+        out['Selected'] = loc.selectedOrder > 0 ? 'Yes' : 'No';
+        out['Latitude'] = loc.lat ?? '';
+        out['Longitude'] = loc.lng ?? '';
+        return out;
+      });
+
+      const ws = XLSX.utils.json_to_sheet(exportRows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Route_Plan');
+      XLSX.writeFile(wb, `InsightIndia_Route_Plan_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast('Route Plan Excel downloaded with distances!', 'success');
     }
   </script>
 </body>
