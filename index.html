@@ -6,7 +6,7 @@
   <title>insight india NETWORK — Field Force CRM & Offline Data Portal</title>
 
   <!-- Google Fonts: Inter & Plus Jakarta Sans -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" /> 
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
 
@@ -365,8 +365,8 @@
 
       <!-- ADMIN AUTHENTICATED WORKSPACE -->
       <div id="admin-workspace" class="hidden">
-        <!-- Admin Header Banner -->
-        <div class="bg-white rounded-[22px] p-4 sm:p-5 shadow-ios mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <!-- Admin Header Banner (Sticky - stays fixed while only data scrolls) -->
+        <div class="sticky top-[62px] z-30 bg-white/95 backdrop-blur-md rounded-[22px] p-4 sm:p-5 shadow-ios mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-gray-100">
           <div>
             <div class="flex items-center gap-2 mb-2">
               <span class="px-2.5 py-0.5 rounded-full bg-blue-100 text-iosBlue text-[11px] font-bold">ADMIN CONSOLE</span>
@@ -380,8 +380,10 @@
                 <span>i</span><span class="iin-gradient-n">n</span><span>sight&nbsp;india</span>
               </div>
               <span class="iin-brand-subtext text-[10px] sm:text-[11.5px] mt-0.5">NETWORK</span>
-          <!-- iOS Segmented Control Tabs (A, B, C, D, E) -->
-          <div class="bg-iosBg p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-5 gap-1 w-full sm:w-auto min-w-[340px]">
+            </div>
+          </div>
+          <!-- iOS Segmented Control Tabs (A, B, C, D, E, F) -->
+          <div class="bg-iosBg p-1 rounded-2xl grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1 w-full sm:w-auto min-w-[340px]">
             <button onclick="switchAdminTab('create')" id="admin-tab-btn-create" class="admin-tab-btn py-2 px-3 rounded-xl text-xs sm:text-sm font-bold bg-white text-gray-900 shadow-sm transition">
               A. Form Create
             </button>
@@ -396,6 +398,9 @@
             </button>
             <button onclick="switchAdminTab('route')" id="admin-tab-btn-route" class="admin-tab-btn py-2 px-3 rounded-xl text-xs sm:text-sm font-semibold text-gray-500 hover:text-gray-900 transition">
               E. Route Plan
+            </button>
+            <button onclick="switchAdminTab('upload')" id="admin-tab-btn-upload" class="admin-tab-btn py-2 px-3 rounded-xl text-xs sm:text-sm font-semibold text-gray-500 hover:text-gray-900 transition">
+              F. Data Upload
             </button>
           </div>
         </div>
@@ -872,6 +877,61 @@
             </div>
           </div>
         </div>
+
+        <!-- -----------------------------------------------------------------------
+             ADMIN TAB F: DATA UPLOAD (PAPER PHOTO -> EXACT EXCEL, NO DB SAVE)
+        ------------------------------------------------------------------------ -->
+        <div id="admin-tab-upload" class="hidden fade-in space-y-5">
+          <div class="bg-white rounded-[22px] p-5 sm:p-6 shadow-ios space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
+              <div>
+                <h3 class="text-base font-bold text-gray-900 flex items-center gap-2">
+                  <i class="fa-solid fa-file-arrow-up text-iosPurple"></i>
+                  <span>Paper Photo to Excel Converter (Not Saved to DB)</span>
+                </h3>
+                <p class="text-xs text-gray-500">Upload any handwritten or printed sheet photo — Gemini AI extracts exact columns &amp; rows straight to Excel without saving to the database</p>
+              </div>
+              <button type="button" onclick="downloadAdminPaperExcel()" id="admin-paper-download-btn" class="hidden px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs sm:text-sm items-center justify-center gap-2 shadow-sm active:scale-95 transition">
+                <i class="fa-solid fa-file-excel"></i>
+                <span>Download Excel</span>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-iosBlue/40 bg-blue-50/40 hover:bg-blue-50 rounded-2xl p-5 transition">
+                <input type="file" id="admin-paper-camera-input" accept="image/*" capture="environment" onchange="handleAdminPaperToExcel(event)" class="hidden" />
+                <i class="fa-solid fa-camera text-2xl text-iosBlue mb-1.5"></i>
+                <p class="text-sm font-bold text-gray-800">Take Photo (Camera)</p>
+                <p class="text-[11px] text-gray-500">Capture paper sheet directly</p>
+              </label>
+              <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-iosPurple/40 bg-purple-50/40 hover:bg-purple-50 rounded-2xl p-5 transition">
+                <input type="file" id="admin-paper-gallery-input" accept="image/*" multiple onchange="handleAdminPaperToExcel(event)" class="hidden" />
+                <i class="fa-solid fa-images text-2xl text-iosPurple mb-1.5"></i>
+                <p class="text-sm font-bold text-gray-800">Upload from Gallery</p>
+                <p class="text-[11px] text-gray-500">Select one or multiple photos</p>
+              </label>
+            </div>
+
+            <!-- Progress -->
+            <div id="admin-paper-progress" class="hidden bg-iosBg rounded-2xl p-4 flex items-center justify-between text-xs font-bold text-gray-700">
+              <span id="admin-paper-status"><i class="fa-solid fa-wand-magic-sparkles fa-spin mr-1.5 text-iosPurple"></i>Gemini AI is converting paper to exact table...</span>
+            </div>
+
+            <!-- Preview Image -->
+            <div id="admin-paper-img-wrap" class="hidden">
+              <img id="admin-paper-img" src="" alt="Uploaded Paper" class="w-full max-h-56 object-contain rounded-xl border border-gray-200 bg-black/5" />
+            </div>
+
+            <!-- Extracted Table -->
+            <div id="admin-paper-table-wrap" class="hidden space-y-3 pt-2 border-t border-gray-100">
+              <div class="flex items-center justify-between">
+                <h4 class="text-xs font-extrabold uppercase text-gray-600">Extracted Table Preview (Exact Match — Review &amp; Download)</h4>
+                <span id="admin-paper-row-badge" class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">0 Rows</span>
+              </div>
+              <div id="admin-paper-table-container" class="overflow-x-auto max-h-[420px] border border-gray-200 rounded-2xl"></div>
+            </div>
+          </div>
+        </div>
       </div><!-- End #admin-workspace -->
     </section>
 
@@ -1026,112 +1086,101 @@
           <div class="flex items-center justify-between pb-3 border-b border-gray-100">
             <div>
               <h3 class="text-base font-extrabold text-gray-900">Data Upload (Scan Paper)</h3>
-              <p class="text-[11px] text-gray-500">Upload a paper photo to auto-extract rows into Data Sheet</p>
+              <p class="text-[11px] text-gray-500">Select date &amp; upload paper photo (Camera or Gallery)</p>
             </div>
             <span class="px-2.5 py-1 rounded-full bg-purple-50 text-iosPurple text-[10px] font-bold uppercase">Auto OCR</span>
           </div>
 
-          <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-iosBlue/40 bg-blue-50/40 hover:bg-blue-50 rounded-2xl p-6 transition">
-            <input type="file" id="ocr-paper-input" accept="image/*" capture="environment" onchange="handlePaperDataUpload(event)" class="hidden" />
-            <i class="fa-solid fa-wand-magic-sparkles text-3xl text-iosBlue mb-2"></i>
-            <p class="text-sm font-bold text-gray-800">Tap to Take Photo / Upload Paper Sheet</p>
-            <p class="text-[11px] text-gray-500 mt-1 text-center">Powered by Gemini AI — reads handwritten &amp; printed sheets accurately</p>
-          </label>
-
-          <!-- OCR Progress Bar -->
-          <div id="ocr-progress-box" class="hidden bg-iosBg rounded-2xl p-4 space-y-2">
-            <div class="flex items-center justify-between text-xs font-bold text-gray-700">
-              <span id="ocr-status-text"><i class="fa-solid fa-spinner fa-spin mr-1 text-iosBlue"></i>Reading text from paper photo...</span>
-              <span id="ocr-percent-text">0%</span>
-            </div>
-            <div class="w-full h-2 rounded-full bg-gray-200 overflow-hidden">
-              <div id="ocr-progress-bar" class="h-full bg-iosBlue transition-all duration-200" style="width: 0%;"></div>
-            </div>
+          <!-- Date Select Option for Paper Upload -->
+          <div>
+            <label class="block text-xs font-bold uppercase text-gray-600 mb-1.5">1. Select Record Date *</label>
+            <input type="date" id="ocr-record-date" class="w-full px-4 py-3 rounded-2xl bg-iosBg text-sm font-semibold outline-none focus:ring-2 focus:ring-iosBlue focus:bg-white transition" />
           </div>
 
-          <!-- Uploaded Paper Preview -->
+          <!-- Camera & Gallery Upload Options -->
+          <div class="grid grid-cols-2 gap-3">
+            <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-iosBlue/40 bg-blue-50/40 hover:bg-blue-50 rounded-2xl p-4 transition text-center">
+              <input type="file" id="ocr-paper-input" accept="image/*" capture="environment" onchange="handlePaperDataUpload(event)" class="hidden" />
+              <i class="fa-solid fa-camera text-2xl text-iosBlue mb-1.5"></i>
+              <p class="text-xs font-bold text-gray-800">Take Photo</p>
+              <p class="text-[10px] text-gray-500">Camera</p>
+            </label>
+            <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-iosPurple/40 bg-purple-50/40 hover:bg-purple-50 rounded-2xl p-4 transition text-center">
+              <input type="file" id="ocr-paper-gallery-input" accept="image/*" onchange="handlePaperDataUpload(event)" class="hidden" />
+              <i class="fa-solid fa-images text-2xl text-iosPurple mb-1.5"></i>
+              <p class="text-xs font-bold text-gray-800">Gallery</p>
+              <p class="text-[10px] text-gray-500">Choose Photo</p>
+            </label>
+          </div>
+
+          <!-- Scan Progress Box -->
+          <div id="ocr-progress-box" class="hidden bg-iosBg rounded-2xl p-3.5 flex items-center justify-between text-xs font-bold text-gray-700">
+            <span id="ocr-status-text"><i class="fa-solid fa-spinner fa-spin mr-1.5 text-iosBlue"></i>Scanning paper photo...</span>
+            <span id="ocr-progress-pct" class="text-iosBlue">0%</span>
+          </div>
+
+          <!-- Uploaded Paper Image Preview -->
           <div id="ocr-image-preview-box" class="hidden">
-            <img id="ocr-image-preview" src="" alt="Paper Sheet" class="w-full max-h-48 object-contain rounded-xl border border-gray-200 bg-black/5" />
+            <img id="ocr-image-preview" src="" alt="Scanned Paper Preview" class="w-full max-h-56 object-contain rounded-2xl border border-gray-200 bg-black/5" />
           </div>
 
-          <!-- Extracted Rows Preview & Edit Before Saving -->
-          <div id="ocr-results-box" class="hidden space-y-3 pt-2 border-t border-gray-100">
+          <!-- Extracted Rows Review, Edit & Submit Box -->
+          <div id="ocr-results-box" class="hidden space-y-3 pt-3 border-t border-gray-100">
             <div class="flex items-center justify-between gap-2">
-              <h4 class="text-xs font-extrabold uppercase text-gray-600">Extracted Records (Review & Edit)</h4>
-              <div class="flex items-center gap-2">
-                <button type="button" onclick="ocrParsedRows.push({name:'',phone:'',status:'Warm'});renderOcrParsedRows()" class="px-2.5 py-1 rounded-full bg-blue-50 text-iosBlue text-[10px] font-bold hover:bg-blue-100 transition">+ Add Row</button>
-                <span id="ocr-row-count" class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">0 Rows</span>
+              <h4 class="text-xs font-extrabold uppercase text-gray-600">Extracted Records (Review &amp; Edit)</h4>
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="addManualOcrRow()" class="px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-iosBlue text-[10px] font-bold transition">+ Add Row</button>
+                <span id="ocr-row-count" class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">0 Rows</span>
               </div>
             </div>
             <div id="ocr-extracted-list" class="space-y-2.5 max-h-72 overflow-y-auto pr-1"></div>
-            <button type="button" onclick="saveExtractedPaperRows()" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-lg flex items-center justify-center gap-2 active:scale-[0.98] transition">
-              <i class="fa-solid fa-cloud-arrow-up"></i>
-              <span>Save All to Data Sheet</span>
+            <button type="button" onclick="saveExtractedPaperRows()" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-lg shadow-emerald-600/25 active:scale-[0.98] transition flex items-center justify-center gap-2">
+              <i class="fa-solid fa-check-circle"></i>
+              <span>Submit to Data Sheet</span>
             </button>
           </div>
         </div>
 
-        <!-- FIELD TAB C: FILLED DATA LIST -->
-        <div id="field-tab-data" class="hidden space-y-3 fade-in">
-          <div class="bg-white rounded-[22px] p-4 shadow-ios flex items-center justify-between">
+        <!-- FIELD TAB C: MY DATA (TODAY'S ENTRIES IN TABLE FORMAT) -->
+        <div id="field-tab-data" class="hidden bg-white rounded-[24px] p-5 shadow-ios fade-in space-y-4">
+          <div class="flex items-center justify-between pb-3 border-b border-gray-100">
             <div>
-              <h3 class="text-base font-extrabold text-gray-900">My Filled Data</h3>
-              <p class="text-xs text-gray-500">Entries collected by <span id="field-data-promoter-label" class="font-semibold">you</span></p>
+              <h3 class="text-base font-extrabold text-gray-900">Today's Submitted Data</h3>
+              <p class="text-[11px] text-gray-500">Promoter: <span id="field-data-promoter-label" class="font-bold text-gray-800">Name</span></p>
             </div>
             <span id="field-data-total-pill" class="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">0 Entries</span>
           </div>
-          <div id="field-submissions-list" class="bg-white rounded-[22px] shadow-ios overflow-hidden">
-            <!-- Table of submitted entries -->
-          </div>
+          <div id="field-submissions-list" class="border border-gray-100 rounded-2xl overflow-hidden"></div>
         </div>
 
-        <!-- FIELD TAB C: SUMMARY ("EVENING REPORT") -->
+        <!-- FIELD TAB D: EVENING REPORT / SUMMARY -->
         <div id="field-tab-summary" class="hidden space-y-4 fade-in">
-          <div class="bg-gradient-to-br from-gray-900 via-slate-800 to-gray-900 text-white rounded-[26px] p-6 shadow-xl">
-            <div class="flex items-center justify-between mb-2">
-              <span class="px-3 py-1 rounded-full bg-white/15 text-amber-300 text-[11px] font-bold uppercase tracking-wider">Daily Shift Analytics</span>
-              <span id="evening-report-date" class="text-xs text-gray-300">Today</span>
-            </div>
-            <h2 class="text-2xl font-extrabold tracking-tight">Evening Report</h2>
-            <p class="text-xs text-gray-300 mt-0.5">Insight India Network • <span id="evening-report-activity">Activity</span></p>
-
-            <!-- Big Total Count Card -->
-            <div class="mt-5 bg-white/10 backdrop-blur-md rounded-2xl p-4 flex items-center justify-between border border-white/10">
+          <div class="bg-white rounded-[24px] p-5 shadow-ios space-y-3">
+            <div class="flex items-center justify-between pb-3 border-b border-gray-100">
               <div>
-                <p class="text-xs uppercase tracking-wider text-gray-300 font-semibold">Total Leads / Entries</p>
-                <p class="text-[11px] text-gray-400">Morning to Evening Total Count</p>
+                <h3 class="text-base font-extrabold text-gray-900">Evening Report (Today)</h3>
+                <p class="text-[11px] text-gray-500"><span id="evening-report-date"></span> • <span id="evening-report-activity" class="font-bold text-iosBlue"></span></p>
               </div>
-              <div id="evening-total-count" class="text-4xl font-black text-emerald-400">0</div>
+              <span class="px-3 py-1 rounded-full bg-blue-50 text-iosBlue text-xs font-bold">Total: <span id="evening-total-count">0</span></span>
             </div>
+            <button type="button" onclick="copyEveningReportText()" class="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition">
+              <i class="fa-brands fa-whatsapp text-base"></i>
+              <span>Copy Evening Report for WhatsApp</span>
+            </button>
           </div>
 
-          <!-- Dynamic Summary Option Breakdown (e.g., Hot, Warm, Cold counts) -->
-          <div id="evening-summary-cards" class="space-y-3">
-            <!-- Dynamically generated counts for all fields marked "Summary Option" -->
-          </div>
+          <div id="evening-summary-cards" class="space-y-3"></div>
 
-          <!-- Copy Evening Report for WhatsApp -->
-          <button onclick="copyEveningReportText()" class="w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-lg flex items-center justify-center gap-2 active:scale-[0.98] transition">
-            <i class="fa-brands fa-whatsapp text-lg"></i>
-            <span>Copy Evening Report for WhatsApp</span>
-          </button>
-
-          <!-- Shift Closing Photo (With GPS Location) -->
-          <div class="bg-white rounded-[24px] p-5 shadow-ios border border-gray-100">
-            <div class="flex items-center justify-between mb-2">
-              <div>
-                <h3 class="text-sm font-extrabold text-gray-900">Shift Closing Photo (GPS)</h3>
-                <p class="text-[11px] text-gray-500">Capture end-of-day closing photo with live GPS stamp</p>
-              </div>
+          <div class="bg-white rounded-[24px] p-5 shadow-ios space-y-3">
+            <div class="flex items-center justify-between">
+              <h4 class="text-xs font-extrabold uppercase text-gray-600">Shift Closing Photo</h4>
               <span id="closing-photo-badge" class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[10px] font-bold">Pending</span>
             </div>
-
-            <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-orange-300 bg-orange-50/40 hover:bg-orange-50 rounded-2xl p-4 transition mt-2">
+            <label class="cursor-pointer flex flex-col items-center justify-center border-2 border-dashed border-emerald-300 bg-emerald-50/40 hover:bg-emerald-50 rounded-2xl p-4 transition">
               <input type="file" accept="image/*" capture="user" onchange="handleClosingPhotoUpload(event)" class="hidden" />
               <div id="closing-photo-preview-box" class="text-center">
-                <i class="fa-solid fa-camera-retro text-2xl text-orange-600 mb-1"></i>
-                <p class="text-xs font-bold text-orange-800">Tap to Capture Closing Photo</p>
-                <p class="text-[11px] text-gray-500">Auto-stamps GPS Latitude, Longitude & Closing Time</p>
+                <i class="fa-solid fa-camera text-2xl text-emerald-600 mb-1"></i>
+                <p class="text-xs font-bold text-emerald-800">Tap to Capture Closing Selfie</p>
               </div>
             </label>
           </div>
@@ -1213,9 +1262,9 @@
     // ==================== SUPABASE CLOUD CONFIG ====================
     // Paste your Supabase Project URL & Anon Public Key below for automatic cloud sync across all field devices
     const DEFAULT_SUPABASE_URL = 'https://pwqwajcduigbnndnebla.supabase.co/rest/v1/';
-    const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_b545k0jyXZKLTvWgeHerNg__ebCXyy8';   
+    const DEFAULT_SUPABASE_ANON_KEY = 'sb_publishable_b545k0jyXZKLTvWgeHerNg__ebCXyy8';
     // Paste your Gemini AI API Key below (from https://aistudio.google.com/apikey) for accurate handwritten paper scanning
-    const DEFAULT_GEMINI_API_KEY = 'https://pwqwajcduigbnndnebla.supabase.co/rest/v1/';
+    const DEFAULT_GEMINI_API_KEY = 'AIzaSyATcSz3zfVNUJtFQ4_Pq89hpiPUQLprHIU';
 
     let supabaseClient = null;
     let supabaseConnected = false;
@@ -1853,7 +1902,7 @@
     }
 
     function switchAdminTab(tab) {
-      ['create', 'data', 'analytics', 'forms', 'route'].forEach(t => {
+      ['create', 'data', 'analytics', 'forms', 'route', 'upload'].forEach(t => {
         const panel = document.getElementById(`admin-tab-${t}`);
         const btn = document.getElementById(`admin-tab-btn-${t}`);
         if (!panel || !btn) return;
@@ -2847,16 +2896,24 @@
       if (!file) return;
       const stamped = await stampGPSWatermarkOnImage(file, 'ATTENDANCE CHECK-IN');
       appState.activeShift.attendancePhoto = stamped;
-      document.getElementById('attendance-photo-preview-box').innerHTML = `
-        <img src="${stamped}" class="h-28 rounded-xl mx-auto object-cover border border-emerald-400" />
-        <p class="text-[11px] font-bold text-emerald-700 mt-1.5">Attendance Photo Ready ✓</p>
-      `;
+      await saveAllToLocalDB();
+      const previewBox = document.getElementById('attendance-photo-preview-box');
+      if (previewBox) {
+        previewBox.innerHTML = `
+          <img src="${stamped}" class="h-28 rounded-xl mx-auto object-cover border border-emerald-400" />
+          <p class="text-[11px] font-bold text-emerald-700 mt-1.5">Attendance Photo Captured ✓</p>
+        `;
+      }
     }
 
     async function completeShiftSetup() {
-      const promoterName = (document.getElementById('setup-promoter-name').value || '').trim();
+      if (!appState.activeShift) return;
+      const form = appState.forms.find(f => f.id === appState.activeShift.formId);
+      if (!form) return;
+
+      const promoterName = (document.getElementById('setup-promoter-name')?.value || '').trim();
       if (!appState.activeShift.attendancePhoto) {
-        showToast('Please capture your Attendance Selfie first.', 'error');
+        showToast('Please capture Attendance Photo first.', 'error');
         return;
       }
       if (!promoterName) {
@@ -2864,14 +2921,12 @@
         return;
       }
 
-      const form = appState.forms.find(f => f.id === appState.activeShift.formId);
-      const defaultFields = (form?.fields || []).filter(f => f.isDefault);
+      const defaultFields = (form.fields || []).filter(f => f.isDefault);
       const defaultAnswers = {};
-
       for (const f of defaultFields) {
         const val = readFieldInputValue(f, 'default_');
         if (f.isMandatory && (!val || (Array.isArray(val) && val.length === 0))) {
-          showToast(`Please fill mandatory shift field: ${f.label}`, 'error');
+          showToast(`Please fill required field: ${f.label}`, 'error');
           return;
         }
         defaultAnswers[f.label] = val;
@@ -2880,16 +2935,18 @@
       appState.activeShift.promoterName = promoterName;
       appState.activeShift.defaultAnswers = defaultAnswers;
       appState.activeShift.setupComplete = true;
-
       await saveAllToLocalDB();
       resumeActiveShiftUI();
+      showToast('Shift setup complete! You can now start field entries.', 'success');
     }
 
     function resumeActiveShiftUI() {
       if (!appState.activeShift) return;
       const form = appState.forms.find(f => f.id === appState.activeShift.formId);
-      if (!form) return;
-
+      if (!form) {
+        logoutFieldTeam();
+        return;
+      }
       if (!appState.activeShift.setupComplete) {
         openShiftSetupScreen(form);
         return;
@@ -2899,9 +2956,10 @@
       document.getElementById('field-shift-setup-card').classList.add('hidden');
       document.getElementById('field-workspace').classList.remove('hidden');
 
-      document.getElementById('workspace-attendance-thumb').src = appState.activeShift.attendancePhoto || 'https://placehold.co/80x80/10b981/ffffff?text=IN';
       document.getElementById('workspace-activity-name').textContent = appState.activeShift.activityName;
       document.getElementById('workspace-promoter-name').textContent = appState.activeShift.promoterName;
+      const thumb = document.getElementById('workspace-attendance-thumb');
+      if (thumb) thumb.src = appState.activeShift.attendancePhoto || '';
 
       renderFieldDynamicQuestions(form);
       updateFieldMyDataAndSummary();
@@ -2909,13 +2967,19 @@
     }
 
     function reopenShiftDefaults() {
-      const form = appState.forms.find(f => f.id === appState.activeShift?.formId);
-      if (form) openShiftSetupScreen(form);
+      if (!appState.activeShift) return;
+      const form = appState.forms.find(f => f.id === appState.activeShift.formId);
+      if (!form) return;
+      openShiftSetupScreen(form);
     }
 
     async function logoutFieldTeam() {
       appState.activeShift = null;
       await saveAllToLocalDB();
+      const userEl = document.getElementById('field-login-username');
+      const passEl = document.getElementById('field-login-password');
+      if (userEl) userEl.value = '';
+      if (passEl) passEl.value = '';
       document.getElementById('field-workspace').classList.add('hidden');
       document.getElementById('field-shift-setup-card').classList.add('hidden');
       document.getElementById('field-login-card').classList.remove('hidden');
@@ -2934,172 +2998,112 @@
           btn.className = 'py-2.5 px-1 rounded-xl text-[11px] sm:text-xs font-bold text-gray-500 hover:text-gray-900 transition';
         }
       });
-      if (tab === 'data' || tab === 'summary') {
+
+      if (tab === 'upload') {
+        const dateEl = document.getElementById('ocr-record-date');
+        if (dateEl && !dateEl.value) {
+          dateEl.value = getLocalDateYYYYMMDD(new Date().toISOString());
+        }
+      } else if (tab === 'data' || tab === 'summary') {
         updateFieldMyDataAndSummary();
       }
     }
 
-    // ==================== PAPER PHOTO -> GEMINI AI AUTO DATA SHEET UPLOAD ====================
-    let ocrStampedPaperPhoto = '';
     let ocrParsedRows = [];
+    let ocrStampedPaperPhoto = '';
 
-    function fileToBase64(file) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = e => {
-          const img = new Image();
-          img.onload = () => {
-            const canvas = document.createElement('canvas');
-            const maxDim = 1400;
-            const scale = Math.max(img.width, img.height) > maxDim ? maxDim / Math.max(img.width, img.height) : 1;
-            canvas.width = Math.round(img.width * scale);
-            canvas.height = Math.round(img.height * scale);
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-            resolve({ base64: dataUrl.split(',')[1], mimeType: 'image/jpeg' });
-          };
-          img.onerror = reject;
-          img.src = e.target.result;
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(file);
-      });
-    }
-
-    async function callGeminiVisionWithBackoff(payload) {
-      const apiKey = (DEFAULT_GEMINI_API_KEY || 'AQ.Ab8RN6JxK6FjDHfJwSm6dl_vi8a_348TP-Iq4dOpsyScZgSUqQ').trim();
-      if (!apiKey) {
-        throw new Error('Gemini API Key is empty in DEFAULT_GEMINI_API_KEY');
-      }
-      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
-      let delay = 1000;
-      for (let attempt = 0; attempt < 4; attempt++) {
-        const response = await fetch(apiUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        if (response.ok) {
-          return await response.json();
-        }
-        if (response.status === 429 || response.status >= 500) {
-          await new Promise(r => setTimeout(r, delay));
-          delay *= 2;
-          continue;
-        }
-        throw new Error(`Gemini API HTTP ${response.status}`);
-      }
-      throw new Error('Gemini API request timed out after retries.');
+    function addManualOcrRow() {
+      ocrParsedRows.push({ name: '', phone: '', status: 'Warm' });
+      renderOcrParsedRows();
     }
 
     async function handlePaperDataUpload(event) {
-      const file = event.target.files?.[0];
-      if (!file || !appState.activeShift) return;
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
 
       const progBox = document.getElementById('ocr-progress-box');
-      const progBar = document.getElementById('ocr-progress-bar');
-      const pctText = document.getElementById('ocr-percent-text');
       const statusText = document.getElementById('ocr-status-text');
+      const pctEl = document.getElementById('ocr-progress-pct');
       const previewBox = document.getElementById('ocr-image-preview-box');
       const previewImg = document.getElementById('ocr-image-preview');
       const resultsBox = document.getElementById('ocr-results-box');
 
-      resultsBox.classList.add('hidden');
-      progBox.classList.remove('hidden');
-      progBar.style.width = '15%';
-      pctText.textContent = '15%';
-      statusText.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles fa-spin mr-1 text-iosBlue"></i>Gemini AI is reading your paper sheet...`;
-
-      const { base64, mimeType } = await fileToBase64(file);
-      ocrStampedPaperPhoto = `data:${mimeType};base64,${base64}`;
-      previewImg.src = ocrStampedPaperPhoto;
-      previewBox.classList.remove('hidden');
+      if (resultsBox) resultsBox.classList.add('hidden');
+      if (progBox) progBox.classList.remove('hidden');
+      if (statusText) statusText.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1.5 text-iosBlue"></i>Reading paper photo...`;
+      if (pctEl) pctEl.textContent = '10%';
 
       try {
-        progBar.style.width = '45%';
-        pctText.textContent = '45%';
+        const { base64, mimeType } = await fileToBase64(file);
+        ocrStampedPaperPhoto = `data:${mimeType};base64,${base64}`;
+        if (previewImg && previewBox) {
+          previewImg.src = ocrStampedPaperPhoto;
+          previewBox.classList.remove('hidden');
+        }
 
-        const prompt = `You are a data entry assistant for a field marketing team in India.
-Extract every person/lead row written in this handwritten or printed paper sheet photo.
-For each row, extract:
-- "name": Customer full name (cleanly capitalized, empty string if missing)
-- "phone": Exactly 10-digit Indian mobile number (digits only, remove +91, spaces, dashes; empty string if not 10 digits)
-- "status": One of "Hot", "Warm", or "Cold" if written on the sheet, otherwise "Warm".
-Return ONLY a valid JSON array of objects.`;
+        const apiKey = (DEFAULT_GEMINI_API_KEY || '').trim();
+        if (apiKey) {
+          if (statusText) statusText.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles fa-spin mr-1.5 text-iosPurple"></i>Gemini AI extracting handwriting...`;
+          if (pctEl) pctEl.textContent = '45%';
 
-        const payload = {
-          contents: [
-            {
+          const prompt = `Extract every customer lead row from this handwritten or printed paper sheet photo.
+Return ONLY valid JSON array with exact keys:
+[{"name":"Customer Name","phone":"10 digit mobile number","status":"Hot or Warm or Cold"}]
+Rules:
+- Keep phone numbers strictly 10 digits (digits only).
+- If status is missing or unclear, use "Warm".
+- Do NOT include markdown fences or extra text.`;
+
+          const payload = {
+            contents: [{
               role: 'user',
               parts: [
                 { text: prompt },
-                {
-                  inlineData: {
-                    mimeType,
-                    data: base64
-                  }
-                }
+                { inlineData: { mimeType, data: base64 } }
               ]
-            }
-          ],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: 'ARRAY',
-              items: {
-                type: 'OBJECT',
-                properties: {
-                  name: { type: 'STRING' },
-                  phone: { type: 'STRING' },
-                  status: { type: 'STRING' }
-                },
-                propertyOrdering: ['name', 'phone', 'status']
-              }
-            }
-          }
-        };
+            }],
+            generationConfig: { responseMimeType: 'application/json' }
+          };
 
-        const result = await callGeminiVisionWithBackoff(payload);
-        let rawJson = result?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
-        rawJson = rawJson.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-        const parsed = JSON.parse(rawJson);
+          const result = await callGeminiVisionWithBackoff(payload);
+          let rawJson = result?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
+          rawJson = rawJson.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+          const parsed = JSON.parse(rawJson);
+          const list = Array.isArray(parsed) ? parsed : (parsed.rows || parsed.records || []);
 
-        ocrParsedRows = (Array.isArray(parsed) ? parsed : []).map(item => ({
-          name: String(item.name || '').trim(),
-          phone: String(item.phone || '').replace(/\D/g, '').slice(-10),
-          status: /^(hot|warm|cold)$/i.test(String(item.status || '')) ? toSentenceCase(item.status) : 'Warm'
-        })).filter(r => r.name || r.phone);
+          ocrParsedRows = list.map(item => ({
+            name: String(item.name || item.customerName || '').trim(),
+            phone: String(item.phone || item.mobile || '').replace(/\D/g, '').slice(-10),
+            status: /^(hot|warm|cold)$/i.test(String(item.status || '')) ? toSentenceCase(item.status) : 'Warm'
+          })).filter(r => r.name || r.phone);
 
-        progBar.style.width = '100%';
-        pctText.textContent = '100%';
-        statusText.innerHTML = `<i class="fa-solid fa-check-circle text-iosGreen mr-1"></i>Gemini AI extracted ${ocrParsedRows.length} rows! Review &amp; save below.`;
-        renderOcrParsedRows();
-      } catch (err) {
-        console.error('Gemini AI Vision Error:', err);
-        statusText.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-500 mr-1"></i>Gemini AI unavailable — using offline scanner...`;
-        if (window.Tesseract) {
-          try {
-            const tessRes = await Tesseract.recognize(file, 'eng', {
-              logger: m => {
-                if (m.status === 'recognizing text') {
-                  const pct = Math.min(99, Math.round((m.progress || 0) * 100));
-                  progBar.style.width = `${pct}%`;
-                  pctText.textContent = `${pct}%`;
-                }
-              }
-            });
-            progBar.style.width = '100%';
-            pctText.textContent = '100%';
-            statusText.innerHTML = `<i class="fa-solid fa-check-circle text-iosGreen mr-1"></i>Offline scan complete! Review rows below.`;
-            parseOcrTextIntoRows(tessRes?.data?.text || '');
-          } catch (tessErr) {
-            console.error('Fallback OCR Error:', tessErr);
-            showToast('Could not read photo clearly. Try a brighter, straight photo.', 'error');
-          }
-        } else {
-          showToast('Gemini AI scan failed. Please check internet and try again.', 'error');
+          if (pctEl) pctEl.textContent = '100%';
+          if (progBox) progBox.classList.add('hidden');
+          renderOcrParsedRows();
+          showToast(`Extracted ${ocrParsedRows.length} row(s). Review & tap Submit to Data Sheet.`, 'success');
+          return;
         }
+
+        // Offline Tesseract fallback when Gemini API key is not configured
+        if (!window.Tesseract) {
+          throw new Error('OCR engine not loaded. Check internet connection.');
+        }
+        if (statusText) statusText.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1.5 text-iosBlue"></i>Scanning offline (Tesseract)...`;
+        const { data } = await Tesseract.recognize(ocrStampedPaperPhoto, 'eng', {
+          logger: m => {
+            if (m.status === 'recognizing text' && pctEl) {
+              pctEl.textContent = `${Math.round((m.progress || 0) * 100)}%`;
+            }
+          }
+        });
+        parseOcrTextIntoRows(data?.text || '');
+        if (progBox) progBox.classList.add('hidden');
+        showToast('Scan complete! Review & edit rows below, then tap Submit.', 'success');
+      } catch (err) {
+        console.error('Paper scan error:', err);
+        if (progBox) progBox.classList.add('hidden');
+        showToast(err?.message || 'Could not scan photo. You can still use + Add Row.', 'error');
+        renderOcrParsedRows();
       }
     }
 
@@ -3207,7 +3211,10 @@ Return ONLY a valid JSON array of objects.`;
           answers,
           photos,
           gps: null,
-          submittedAt: new Date().toISOString(),
+          submittedAt: (() => {
+            const picked = document.getElementById('ocr-record-date')?.value;
+            return picked ? new Date(`${picked}T12:00:00`).toISOString() : new Date().toISOString();
+          })(),
           syncStatus: 'pending'
         });
         savedCount++;
@@ -3228,6 +3235,8 @@ Return ONLY a valid JSON array of objects.`;
       document.getElementById('ocr-image-preview-box').classList.add('hidden');
       const paperInput = document.getElementById('ocr-paper-input');
       if (paperInput) paperInput.value = '';
+      const galleryInput = document.getElementById('ocr-paper-gallery-input');
+      if (galleryInput) galleryInput.value = '';
 
       updateFieldMyDataAndSummary();
       renderAdminDataSection();
@@ -4088,6 +4097,201 @@ Return ONLY a valid JSON array of objects.`;
       XLSX.utils.book_append_sheet(wb, ws, 'Route_Plan');
       XLSX.writeFile(wb, `InsightIndia_Route_Plan_${new Date().toISOString().slice(0, 10)}.xlsx`);
       showToast('Route Plan Excel downloaded with distances!', 'success');
+    }
+
+    // ==================== ADMIN TAB F: PAPER PHOTO -> EXACT EXCEL (NO DB SAVE) ====================
+    let adminPaperHeaders = [];
+    let adminPaperRows = [];
+
+    function fileToBase64(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('Failed to read image file.'));
+        reader.onload = e => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('Invalid image file.'));
+          img.onload = () => {
+            const maxDim = 1400;
+            const scale = Math.max(img.width, img.height) > maxDim
+              ? maxDim / Math.max(img.width, img.height)
+              : 1;
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            resolve({
+              base64: dataUrl.split(',')[1],
+              mimeType: 'image/jpeg'
+            });
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function callGeminiVisionWithBackoff(payload) {
+      const apiKey = (DEFAULT_GEMINI_API_KEY || '').trim();
+      const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=${apiKey}`;
+
+      const delays = [1000, 2000, 4000];
+      for (let attempt = 0; attempt <= delays.length; attempt++) {
+        const res = await fetch(apiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) return await res.json();
+        if (res.status === 429 && attempt < delays.length) {
+          await new Promise(r => setTimeout(r, delays[attempt]));
+          continue;
+        }
+        const errBody = await res.text();
+        throw new Error(`Gemini API Error (${res.status}): ${errBody.slice(0, 140)}`);
+      }
+    }
+
+    async function handleAdminPaperToExcel(event) {
+      const files = Array.from(event.target.files || []);
+      if (files.length === 0) return;
+
+      const progBox = document.getElementById('admin-paper-progress');
+      const statusEl = document.getElementById('admin-paper-status');
+      const imgWrap = document.getElementById('admin-paper-img-wrap');
+      const imgEl = document.getElementById('admin-paper-img');
+      const tableWrap = document.getElementById('admin-paper-table-wrap');
+      const dlBtn = document.getElementById('admin-paper-download-btn');
+
+      tableWrap.classList.add('hidden');
+      dlBtn.classList.add('hidden');
+      dlBtn.classList.remove('flex');
+      progBox.classList.remove('hidden');
+
+      adminPaperHeaders = [];
+      adminPaperRows = [];
+
+      try {
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          statusEl.innerHTML = `<i class="fa-solid fa-wand-magic-sparkles fa-spin mr-1.5 text-iosPurple"></i>Converting photo ${i + 1} of ${files.length}...`;
+
+          const { base64, mimeType } = await fileToBase64(file);
+          imgEl.src = `data:${mimeType};base64,${base64}`;
+          imgWrap.classList.remove('hidden');
+
+          const prompt = `Transcribe this handwritten or printed table photo into JSON with 100% accuracy.
+Keep EVERY column header and EVERY row value EXACTLY as written on the paper (do not invent, skip, or alter values).
+Return ONLY valid JSON in this exact format:
+{ "headers": ["Col1", "Col2", ...], "rows": [ ["r1c1", "r1c2", ...], ["r2c1", "r2c2", ...] ] }`;
+
+          const payload = {
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  { text: prompt },
+                  { inlineData: { mimeType, data: base64 } }
+                ]
+              }
+            ],
+            generationConfig: {
+              responseMimeType: 'application/json'
+            }
+          };
+
+          const result = await callGeminiVisionWithBackoff(payload);
+          let rawJson = result?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+          rawJson = rawJson.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+          const parsed = JSON.parse(rawJson);
+
+          let headers = Array.isArray(parsed.headers) ? parsed.headers.map(h => String(h || '').trim()) : [];
+          let rows = Array.isArray(parsed.rows) ? parsed.rows : [];
+
+          if (headers.length === 0 && rows.length > 0 && typeof rows[0] === 'object' && !Array.isArray(rows[0])) {
+            headers = Object.keys(rows[0]);
+            rows = rows.map(obj => headers.map(h => String(obj[h] ?? '')));
+          }
+
+          if (adminPaperHeaders.length === 0 && headers.length > 0) {
+            adminPaperHeaders = headers;
+          }
+          adminPaperRows.push(...rows);
+        }
+
+        progBox.classList.add('hidden');
+        renderAdminPaperTable();
+        showToast(`Extracted ${adminPaperRows.length} rows from ${files.length} photo(s)! Ready to download Excel.`, 'success');
+      } catch (err) {
+        console.error('Admin Paper to Excel Error:', err);
+        progBox.classList.add('hidden');
+        showToast(err?.message || 'Could not convert paper photo. Check DEFAULT_GEMINI_API_KEY and image clarity.', 'error');
+      } finally {
+        event.target.value = '';
+      }
+    }
+
+    function renderAdminPaperTable() {
+      const tableWrap = document.getElementById('admin-paper-table-wrap');
+      const container = document.getElementById('admin-paper-table-container');
+      const badge = document.getElementById('admin-paper-row-badge');
+      const dlBtn = document.getElementById('admin-paper-download-btn');
+      if (!tableWrap || !container || !badge || !dlBtn) return;
+
+      badge.textContent = `${adminPaperRows.length} Row${adminPaperRows.length === 1 ? '' : 's'}`;
+      tableWrap.classList.remove('hidden');
+      if (adminPaperRows.length > 0) {
+        dlBtn.classList.remove('hidden');
+        dlBtn.classList.add('flex');
+      }
+
+      if (adminPaperRows.length === 0) {
+        container.innerHTML = `<p class="p-6 text-center text-xs text-gray-400">No table rows detected. Please try a clearer photo.</p>`;
+        return;
+      }
+
+      container.innerHTML = `
+        <table class="w-full text-left text-xs border-collapse">
+          <thead class="sticky top-0 bg-iosBg z-10">
+            <tr class="text-gray-600 uppercase text-[10px] font-bold border-b border-gray-200">
+              <th class="py-2.5 px-3">#</th>
+              ${adminPaperHeaders.map(h => `<th class="py-2.5 px-3 whitespace-nowrap">${escapeHtml(h)}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100">
+            ${adminPaperRows.map((row, rIdx) => `
+              <tr class="hover:bg-blue-50/40">
+                <td class="py-2 px-3 font-bold text-gray-400">${rIdx + 1}</td>
+                ${adminPaperHeaders.map((_, cIdx) => `
+                  <td class="py-1.5 px-2">
+                    <input type="text" value="${escapeHtml(String((row || [])[cIdx] ?? ''))}" oninput="adminPaperRows[${rIdx}][${cIdx}]=this.value" class="w-full min-w-[110px] px-2 py-1 rounded-lg bg-iosBg/60 focus:bg-white text-xs font-medium outline-none focus:ring-2 focus:ring-iosBlue" />
+                  </td>
+                `).join('')}
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      `;
+    }
+
+    function downloadAdminPaperExcel() {
+      if (!adminPaperRows.length || !window.XLSX) {
+        showToast('No extracted data to download.', 'warning');
+        return;
+      }
+      const sheetData = adminPaperRows.map(row => {
+        const obj = {};
+        adminPaperHeaders.forEach((h, cIdx) => {
+          obj[h || `Column_${cIdx + 1}`] = String((row || [])[cIdx] ?? '');
+        });
+        return obj;
+      });
+      const ws = XLSX.utils.json_to_sheet(sheetData);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Paper_Data');
+      XLSX.writeFile(wb, `InsightIndia_Paper_Upload_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      showToast('Excel downloaded! (Nothing was saved to database)', 'success');
     }
   </script>
 </body>
